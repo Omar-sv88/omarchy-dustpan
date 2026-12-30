@@ -376,13 +376,30 @@ def trash(guard, path):
     return stored
 
 
+def in_trash(ctx, stored, original):
+    """Whether the Trash entry of that name is still the one that came from there.
+
+    Names are reused once the Trash is emptied, so the name alone proves nothing.
+    """
+    if os.path.basename(stored) != stored or stored in ("", ".", ".."):
+        return False
+    try:
+        with open(f"{ctx.data}/Trash/info/{stored}.trashinfo", encoding="utf-8", errors="replace") as handle:
+            lines = handle.read().splitlines()
+    except OSError:
+        return False
+    recorded = next((line[5:] for line in lines if line.startswith("Path=")), None)
+    return (recorded is not None and urllib.parse.unquote_to_bytes(recorded) == os.fsencode(original)
+            and os.path.lexists(f"{ctx.data}/Trash/files/{stored}"))
+
+
 def restore(guard, stored, original):
     """Put a trashed entry back where it was, never over something else."""
     ctx = guard.ctx
     if os.path.basename(stored) != stored or stored in ("", ".", ".."):
         raise Refused(f"bad Trash name: {stored}")
     source = f"{ctx.data}/Trash/files/{stored}"
-    if not os.path.lexists(source):
+    if not in_trash(ctx, stored, original):
         raise Refused(f"no longer in the Trash: {stored}")
     os.makedirs(os.path.dirname(original), exist_ok=True)
     parent, name, _ = guard.open_parent(original)

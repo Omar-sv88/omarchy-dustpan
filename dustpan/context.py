@@ -7,6 +7,11 @@ import subprocess
 from pathlib import Path
 
 
+# What the panel may change: key -> (lowest, highest, step).
+LIMITS = {"pacman_keep": (1, 10, 1), "journal_weeks": (1, 52, 1), "stale_days": (7, 365, 7),
+          "large_mb": (128, 102400, 128)}
+
+
 class Context:
     def __init__(self, home=None, env=None, runner=None, which=None,
                  procs=None, mountinfo="/proc/self/mountinfo", root="/"):
@@ -59,6 +64,32 @@ class Context:
                 raise ValueError(f"config.json: {key} must be a list of strings")
             defaults[key] = value
         return defaults
+
+    def project_candidates(self):
+        """Folders at the top of HOME that could hold projects."""
+        skip = {"Downloads", "Documents", "Pictures", "Music", "Videos", "Desktop", "Public", "Templates"}
+        try:
+            names = os.listdir(self.home)
+        except OSError:
+            return []
+        found = {n for n in names if not n.startswith(".") and n not in skip
+                 and os.path.isdir(f"{self.home}/{n}") and not os.path.islink(f"{self.home}/{n}")}
+        return sorted(found | set(self.config["project_dirs"] or []) & set(names), key=str.lower)
+
+    def set(self, key, value):
+        if key in LIMITS:
+            low, high, _ = LIMITS[key]
+            if not value.isdigit() or not low <= int(value) <= high:
+                raise ValueError(f"{key} must be between {low} and {high}")
+            self.config[key] = int(value)
+        elif key == "project_dirs":
+            names = [v for v in value.split(",") if v]
+            if any("/" in v or v.startswith(".") for v in names):
+                raise ValueError("project folders are names at the top of your home")
+            self.config[key] = names
+        else:
+            raise ValueError(f"unknown setting: {key}")
+        self.save_config()
 
     def save_config(self):
         os.makedirs(self.config_dir, exist_ok=True)

@@ -26,12 +26,12 @@ BarWidget {
   property real scannedAt: 0
   property string tab: "clean"
   property string notice: ""
-  readonly property Item page: tab === "uninstall" ? uninstaller : tab === "memory" ? memoryView : maintainView
+  readonly property Item page: tab === "uninstall" ? uninstaller : tab === "memory" ? memoryView : tab === "more" ? moreView : maintainView
 
   readonly property string cli: decodeURIComponent(
     Qt.resolvedUrl("bin/dustpan").toString().replace(/^file:\/\//, ""))
   readonly property string stateDir: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/dustpan"
-  readonly property bool busy: scanProc.running || selectProc.running || applyProc.running || undoProc.running || uninstaller.busy || memoryView.busy || maintainView.busy
+  readonly property bool busy: scanProc.running || selectProc.running || applyProc.running || undoProc.running || uninstaller.busy || memoryView.busy || maintainView.busy || moreView.busy || rememberProc.running
   readonly property color fg: Commons.Color.popups.text
   readonly property color dim: Util.alpha(fg, 0.62)
   readonly property var targets: plan ? plan.targets : []
@@ -106,6 +106,7 @@ BarWidget {
     if (name === "uninstall") { uninstaller.back(); uninstaller.load() }
     else if (name === "memory") memoryView.load()
     else if (name === "maintain") maintainView.load()
+    else if (name === "more") moreView.load()
     else if (!busy && waitingFor === "" && Date.now() - scannedAt > 60000) scan()
   }
 
@@ -131,6 +132,7 @@ BarWidget {
   function scan() {
     if (busy) return
     error = ""
+    notice = ""
     confirming = false
     scanProc.running = true
   }
@@ -152,6 +154,33 @@ BarWidget {
     } catch (e) {
       error = strings.t("error.scan")
     }
+  }
+
+  // Exclusions only ever narrow what gets removed, so one click is enough.
+  function exclude(value) {
+    if (busy) return
+    excludeProc.command = [cli, "exclude", "add", value, "--json"]
+    excludeProc.running = true
+  }
+
+  function remember() {
+    if (!plan || busy) return
+    var whole = targets.filter(function(t) {
+      return !t.perItem && t.items.length > 0 && count(t) === t.items.length
+    }).map(function(t) { return t.id })
+    rememberProc.command = [cli, "remember", "--plan", plan.id, "--only", whole.join(","), "--json"]
+    rememberProc.running = true
+  }
+
+  // What the button is about to do, one line per target.
+  function preview() {
+    return pickedTargets.map(function(t) {
+      var size = 0
+      for (var i = 0; i < t.items.length; i++)
+        if (isPicked(t.id, t.items[i].key)) size += Math.max(0, t.items[i].bytes)
+      return strings.t(t.tier === "personal" ? "preview.trash" : "preview.delete")
+        .arg(label(t)).arg(count(t)).arg(human(Math.min(size, t.bytes)))
+    }).join("\n")
   }
 
   function clean() {
@@ -223,6 +252,24 @@ BarWidget {
     }
   }
 
+  Process {
+    id: excludeProc
+    stdout: StdioCollector { waitForEnd: true; onStreamFinished: Qt.callLater(root.scan) }
+  }
+  Process {
+    id: rememberProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        try {
+          var answer = JSON.parse(text)
+          if (answer.ok === false) root.error = answer.error
+          else root.notice = strings.t("remember.done")
+        } catch (e) { root.error = strings.t("error.clean") }
+      }
+    }
+  }
+
   // A cleanup that ran in a terminal reports back through this file.
   FileView {
     id: lastResult
@@ -254,7 +301,7 @@ BarWidget {
     function toggle(): void { root.toggle() }
     function scan(): void { root.scan() }
     function show(tab: string): void {
-      if (["clean", "uninstall", "memory", "maintain"].indexOf(tab) < 0) return
+      if (["clean", "uninstall", "memory", "maintain", "more"].indexOf(tab) < 0) return
       root.open()
       root.showTab(tab)
     }
@@ -307,7 +354,7 @@ BarWidget {
         Row {
           spacing: Style.space(8)
           Repeater {
-            model: ["clean", "uninstall", "memory", "maintain"]
+            model: ["clean", "uninstall", "memory", "maintain", "more"]
             Button {
               required property string modelData
               text: strings.t("tab." + modelData)
@@ -330,6 +377,7 @@ BarWidget {
             : scanProc.running ? strings.t("status.scanning")
             : applyProc.running ? strings.t("status.cleaning")
             : root.waitingFor !== "" ? strings.t("status.terminal")
+            : root.notice !== "" ? root.notice
             : root.plan ? strings.t("status.summary").arg(root.human(root.plan.totalBytes)).arg(root.human(root.plan.freeBytes))
             : ""
         }
@@ -447,6 +495,15 @@ BarWidget {
             }
           }
 
+          Label {
+            visible: entry.isOpen
+            x: Style.space(28)
+            color: root.dim
+            font.pixelSize: Style.font.caption
+            text: "󰈉  " + strings.t("exclude.category")
+            MouseArea { anchors.fill: parent; onClicked: root.exclude(entry.modelData.id) }
+          }
+
           Repeater {
             model: entry.isOpen ? entry.modelData.items : []
 
@@ -465,7 +522,7 @@ BarWidget {
                 id: itemName
                 anchors.left: itemBox.right
                 anchors.leftMargin: Style.space(8)
-                anchors.right: itemSize.left
+                anchors.right: keep.left
                 anchors.rightMargin: Style.space(8)
                 wrapMode: Text.WrapAnywhere
                 font.pixelSize: Style.font.bodySmall
@@ -482,6 +539,18 @@ BarWidget {
                 anchors.fill: parent
                 onClicked: root.setItems(entry.modelData, [row.modelData.key],
                                          !root.isPicked(entry.modelData.id, row.modelData.key))
+              }
+              // Declared after the row's area so it gets its own clicks.
+              Label {
+                id: keep
+                anchors.right: itemSize.left
+                anchors.rightMargin: Style.space(8)
+                visible: entry.modelData.id !== "trash" && row.modelData.path !== null
+                  && row.modelData.path.indexOf(Quickshell.env("HOME") + "/") === 0
+                width: visible ? implicitWidth : 0
+                color: root.dim
+                text: "󰈉"
+                MouseArea { anchors.fill: parent; onClicked: root.exclude(row.modelData.path) }
               }
             }
           }
@@ -529,6 +598,22 @@ BarWidget {
         onTerminalWanted: function(task) { root.runJob(task) }
       }
 
+      More {
+        id: moreView
+        visible: root.tab === "more"
+        anchors.fill: list
+        cli: root.cli
+        strings: strings
+        fg: root.fg
+        dim: root.dim
+        human: root.human
+        targetName: function(id, fallback) { return root.label({ id: id, label: fallback }) }
+        onFailed: function(message) { root.error = message }
+        onNoticed: function(message) { root.error = ""; root.notice = message }
+        // The next look at the Clean tab has to scan again.
+        onChanged: { root.scannedAt = 0; root.plan = null; root.picked = ({}); root.result = null }
+      }
+
       Column {
         id: footer
         visible: root.tab === "clean"
@@ -536,6 +621,21 @@ BarWidget {
         width: parent.width
         spacing: Style.space(6)
 
+        Flickable {
+          visible: root.confirming
+          width: parent.width
+          height: visible ? Math.min(previewText.implicitHeight, Style.space(180)) : 0
+          contentHeight: previewText.implicitHeight
+          clip: true
+          Label {
+            id: previewText
+            width: parent.width
+            wrapMode: Text.Wrap
+            color: root.dim
+            font.pixelSize: Style.font.bodySmall
+            text: root.confirming ? root.preview() : ""
+          }
+        }
         Label {
           visible: root.confirming
           width: parent.width
@@ -545,6 +645,13 @@ BarWidget {
           text: [root.hasPermanent ? strings.t("confirm.permanent") : "",
                  root.hasTrash ? strings.t("confirm.trash") : "",
                  root.needsSudo ? strings.t("confirm.sudo") : ""].filter(Boolean).join(" ")
+        }
+        Label {
+          visible: root.plan !== null && !root.confirming
+          color: root.dim
+          font.pixelSize: Style.font.caption
+          text: "󰆓  " + strings.t("remember.action")
+          MouseArea { anchors.fill: parent; onClicked: root.remember() }
         }
         Row {
           width: parent.width

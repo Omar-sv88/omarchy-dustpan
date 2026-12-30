@@ -57,6 +57,7 @@ tests/                 fake HOME, no root
 - Never follow links, cross mounts or touch `.ssh`, `.gnupg`, keyrings or exclusions, nor move a
   **folder that contains** one of those.
 - Synced folders are detected from each client's settings, not only by name.
+- Trash names are reused once it is emptied: undo checks the recorded original path first.
 - The Trash uses `rename` on descriptors, not `gio trash` with a path. Another filesystem is refused
   rather than copied.
 - One `apply` at a time, and none during `omarchy update` or pacman.
@@ -147,6 +148,7 @@ On a default Omarchy install `/home`, `/var/log` and the pacman cache are separa
 - **0.1:** engine, cleanup, Trash and panel.
 - **0.2:** uninstaller.
 - **0.3:** RAM, maintenance and scheduling. Parity is reached here.
+- **0.4:** exclusions, saved selection, history, preview and settings in the panel.
 - **1.0:** disk explorer.
 
 ## 8. License

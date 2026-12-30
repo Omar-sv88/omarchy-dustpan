@@ -2,7 +2,7 @@
 
 Clean caches, old versions and leftovers on Omarchy 4.6+, carefully.
 
-**Status: 0.3, early.** Cleanup, Trash, uninstaller, memory, maintenance and the bar panel, with little
+**Status: 0.4, early.** Cleanup, Trash, uninstaller, memory, maintenance and the bar panel, with little
 real-world use so far. The disk explorer (1.0) is not built yet; see [DESIGN.md](DESIGN.md).
 
 ## How it behaves
@@ -43,6 +43,15 @@ terminal apps, and Flatpak (experimental).
   notifies when 1 GiB or more can be cleaned or disk space is low, and never cleans. Turn it off
   before removing the plugin, or those files stay (they do nothing without it).
 
+## In the panel
+
+- Confirming a cleanup first lists what each category will delete or move to the Trash.
+- The crossed eye next to an item or category means *never touch this*; **Settings** lists and removes
+  those exclusions.
+- *Remember this selection* ticks the same categories next time. Only fully ticked ones are saved.
+- **Settings** also has the history with undo, how long things are kept and which folders hold your
+  projects.
+
 ## Install
 
 ```bash
@@ -67,6 +76,7 @@ bin/dustpan quit ID [--force]
 bin/dustpan maintain [JOB]
 bin/dustpan health
 bin/dustpan schedule on|off|status
+bin/dustpan settings [KEY VALUE]
 bin/dustpan history
 bin/dustpan undo ID               # restore what a cleanup moved to the Trash
 bin/dustpan exclude add '~/Projects/keep-this'

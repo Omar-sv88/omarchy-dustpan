@@ -225,6 +225,26 @@ def history(ctx, limit=20):
         return []
 
 
+def recent(ctx, limit=20):
+    """History, newest first, saying how much of each can still be put back."""
+    return [dict(r, restorable=sum(fsafe.in_trash(ctx, s, o) for s, o in r["trashed"]))
+            for r in reversed(history(ctx, limit))]
+
+
+def remember(ctx, plan_id, picked):
+    """Make these targets the default choice, keeping what this scan did not show."""
+    plan = load(ctx, plan_id)
+    shown = {t["id"] for t in plan["targets"] if not t["perItem"]}
+    unknown = set(picked) - shown
+    if unknown:
+        raise Error("not in this plan: " + ", ".join(sorted(unknown)))
+    before = ctx.config["selection"]
+    if before is None:
+        before = [t.id for t in all_targets() if t.preselect and not t.per_item]
+    ctx.config["selection"] = sorted(set(before) - shown | set(picked))
+    ctx.save_config()
+
+
 def undo(ctx, record_id):
     """Put back everything one cleanup moved to the Trash."""
     for record in history(ctx, 1000):

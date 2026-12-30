@@ -6,9 +6,9 @@ import os
 import sys
 
 from . import fsafe, maintain, memory, plan as plans, schedule, uninstall
-from .context import write_json, Context
+from .context import LIMITS, write_json, Context
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 CLI = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "dustpan")
 
 
@@ -119,6 +119,10 @@ def parser():
     save = add("remember", "save the default selection")
     save.add_argument("--only", type=ids, default=[])
     save.add_argument("--reset", action="store_true")
+    save.add_argument("--plan", help="keep the choices for targets that scan did not show")
+    command = add("settings", "show or change how long things are kept")
+    command.add_argument("key", nargs="?")
+    command.add_argument("value", nargs="?")
     return top
 
 
@@ -326,6 +330,23 @@ def main(argv=None, ctx=None):
             sent = schedule.notify(ctx)
             if args.json:
                 print(json.dumps({"ok": True, "notified": sent}))
+        elif args.command == "settings":
+            if args.key:
+                if args.value is None:
+                    raise plans.Error("give a value")
+                ctx.set(args.key, args.value)
+            found = {
+                "numbers": [{"key": k, "value": ctx.config[k], "min": low, "max": high, "step": step}
+                            for k, (low, high, step) in LIMITS.items()],
+                "projectDirs": ctx.config["project_dirs"], "projectCandidates": ctx.project_candidates(),
+                "exclude": ctx.config["exclude"] or [], "savedSelection": ctx.config["selection"] is not None,
+            }
+            if args.json:
+                print(json.dumps(found))
+            else:
+                for number in found["numbers"]:
+                    print(f"  {number['key']:<14} {number['value']}")
+                print(f"  {'project_dirs':<14} {clean_text(','.join(found['projectDirs']))}")
         elif args.command == "status":
             try:
                 with open(f"{ctx.state_dir}/last-scan.json", errors="surrogateescape") as handle:
@@ -339,7 +360,7 @@ def main(argv=None, ctx=None):
             else:
                 print("No scan yet. Run: dustpan scan")
         elif args.command == "history":
-            records = plans.history(ctx)
+            records = plans.recent(ctx)
             if args.json:
                 print(json.dumps(records))
             for record in [] if args.json else records:
@@ -368,8 +389,11 @@ def main(argv=None, ctx=None):
                 ctx.save_config()
             print(json.dumps(entries) if args.json else "\n".join(entries))
         elif args.command == "remember":
-            ctx.config["selection"] = None if args.reset else args.only
-            ctx.save_config()
+            if args.plan and not args.reset:
+                plans.remember(ctx, args.plan, args.only)
+            else:
+                ctx.config["selection"] = None if args.reset else args.only
+                ctx.save_config()
             if args.json:
                 print(json.dumps({"ok": True}))
     except (plans.Error, fsafe.Refused, ValueError, OSError) as error:
