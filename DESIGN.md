@@ -1,161 +1,147 @@
-# Diseño: Dustpan, limpiador para Omarchy
+# Design: Dustpan, a cleaner for Omarchy
 
-Estado: revisado y **validado** (30-12-2026). Nombre: Dustpan. Restos: solo caché y estado. Entrega por etapas.
+Plugin id: `io.github.omar-sv88.dustpan`. Released in stages (see section 7); this document describes
+the target, not only what is already built.
 
-## 1. Objetivo
+## 1. Goal
 
-Plugin de Omarchy (4.6+) que reúne limpieza, desinstalación y análisis de disco, llega a la paridad
-con omasweep y Omarchy Cleaner, y pone la seguridad de borrado por delante.
+An Omarchy (4.6+) plugin that brings together cleanup, uninstall and disk analysis, reaches parity
+with omasweep and Omarchy Cleaner, and puts deletion safety first.
 
-Fuera de alcance: antivirus, "optimizadores" de RAM (incluido `drop_caches`) y buscador de
-duplicados.
+Out of scope: antivirus, RAM "optimizers" (including `drop_caches`) and a duplicate finder.
 
-## 2. Nombre
-
-**Dustpan.** Id del plugin: `io.github.omar-sv88.dustpan`.
-
-## 3. Lo aprendido del código existente
+## 2. Lessons from existing code
 
 omasweep (87d5cd1, v0.3.0):
-- Borrado por descriptores, detección de montajes y de apps abiertas, comandos propios de cada
-  herramienta, unos 76 objetivos, lista blanca, simulación, log y tests amplios.
-- Antes de borrar repite la condición completa (proceso en uso, cambios recientes, git).
+- Deletes through file descriptors, detects mounts and running apps, uses each tool's own cleanup
+  command, has about 76 targets, a whitelist, dry run, log and broad tests.
+- Re-checks the whole condition before deleting (process in use, recent changes, git).
 
 Omarchy Cleaner (1993016, v0.2.1):
-- CLI con `--json` que alimenta el panel; ayudante root con verbos fijos.
-- El ayudante root está en una carpeta que el usuario puede escribir y se ejecuta con `pkexec`.
-- Borra con `rm -rf --one-file-system` con guardas de ruta; no mira si la app está abierta.
-- La papelera entra en la limpieza por defecto. El espacio "liberado" sale del escaneo.
-- Una acción por IPC (`cleanDefaults`) limpia sin pedir confirmación.
+- A CLI with `--json` that feeds the panel; a root helper with fixed verbs.
+- The root helper lives in a folder the user can write to and runs through `pkexec`.
+- Deletes with `rm -rf --one-file-system` behind path guards; does not check whether the app is open.
+- The Trash is part of the default cleanup. "Freed" space comes from the scan.
+- One IPC action (`cleanDefaults`) cleans without asking.
 
-## 4. Arquitectura
+## 3. Architecture
 
 ```
 manifest.json          bar-widget
-Panel.qml + ui/        solo pinta; llama a la CLI y lee JSON
-bin/<nombre>           CLI (Python, solo biblioteca estándar)
-<nombre>/engine        escaneo, plan, borrado seguro, historial
-<nombre>/rules/        objetivos declarativos, solo los incluidos
-<nombre>/modules       limpieza, desinstalar, explorar, memoria, mantenimiento
-tests/                 HOME falso, sin root
+BarWidget.qml          only paints; calls the CLI and reads JSON
+bin/dustpan            CLI (Python, standard library only)
+dustpan/               scan, plan, guarded deletion, targets, history
+i18n/                  English and Spanish
+tests/                 fake HOME, no root
 ```
 
-- **Python en vez de Bash:** borrado por descriptores y JSON nativos, tests más fáciles. Coste: las
-  reglas de omasweep se portan, no se copian.
-- **Plan y aplicar:** `scan` guarda un plan. `apply <id>` **vuelve a evaluar la regla entera** antes de
-  cada borrado (no solo ruta e inodo), exige que la ruta siga saliendo de su regla y no esté protegida.
-  El plan caduca y se usa una sola vez.
-- El resultado de una acción en terminal vuelve al panel por un fichero de estado escrito de forma
-  atómica.
+- **Python rather than Bash:** native descriptor-based deletion and JSON, easier tests. The cost is
+  that omasweep's rules are ported rather than copied.
+- **Plan and apply:** `scan` stores a plan. `apply <id>` **runs the whole rule again** and only acts on
+  what appears in both the plan and the new scan, with the same device and inode. The plan expires and
+  is used once.
+- A cleanup that runs in a terminal reports back to the panel through an atomically written file.
 
-## 5. Seguridad
+## 4. Safety
 
-| Nivel | Ejemplos | Qué pasa | Preseleccionado |
+| Tier | Examples | What happens | Preselected |
 |---|---|---|---|
-| Regenerable | cachés conocidas, builds, caché de build de Docker | se borra tras confirmar | sí, si la app está cerrada |
-| Personal | instaladores, restos de apps, archivos grandes | va a la Papelera | no |
-| Sin clasificar | carpetas de `~/.cache` no reconocidas | se borra tras confirmar | no |
-| Definitivo | vaciar papelera, imágenes y contenedores | irreversible, con aviso | no |
-| Sistema | pacman, journal, coredumps | irreversible, con vista previa | pacman y journal |
+| Regenerated | known caches, Docker build cache | deleted after confirming | yes, if the app is closed |
+| Optional | models, shader caches, project builds | deleted after confirming | no |
+| Personal | installers, large files, app leftovers | moved to the Trash | no |
+| Unclassified | unrecognised folders in `~/.cache` | deleted after confirming | no |
+| Final | emptying the Trash, images, containers | irreversible, with a warning | no |
+| System | pacman, journal, coredumps | irreversible, shown first | pacman and journal |
 
-- Lo que va a la Papelera **no libera espacio** hasta vaciarla; la interfaz lo dice.
-- Nunca: seguir enlaces, cruzar montajes ni tocar `.ssh`, `.gnupg`, credenciales, sesiones o
-  exclusiones. Tampoco una **carpeta que contenga** algo de eso.
-- Carpetas sincronizadas: se detectan por la configuración de cada cliente, no solo por el nombre.
-- Papelera implementada con `rename` sobre descriptores, no `gio trash` con una ruta. Si está en otro
-  sistema de ficheros, se rechaza en vez de copiar.
-- Un solo `apply` a la vez, y no durante `omarchy update` o pacman.
-- IPC sin acciones destructivas: abrir, escanear y consultar.
-- Sin red y sin telemetría.
+- What goes to the Trash **frees no space** until the Trash is emptied; the interface says so.
+- Never follow links, cross mounts or touch `.ssh`, `.gnupg`, keyrings or exclusions, nor move a
+  **folder that contains** one of those.
+- Synced folders are detected from each client's settings, not only by name.
+- The Trash uses `rename` on descriptors, not `gio trash` with a path. Another filesystem is refused
+  rather than copied.
+- One `apply` at a time, and none during `omarchy update` or pacman.
+- IPC has no destructive actions.
+- No network, no telemetry.
 
 ### Root
-- Ningún script nuestro se ejecuta como root; solo `/usr/bin/sudo` con binarios del sistema.
-- Límite que queda: el código que construye el comando está en una carpeta que el usuario puede
-  escribir. Esto reduce el riesgo, no lo elimina.
-- El lanzador flotante de Omarchy ejecuta su texto con `bash -c`: a la terminal solo se le pasa un id de
-  plan validado. Los nombres de paquete se comprueban contra `pacman -Qq`.
-- Confirmación propia siempre, aunque haya sudo sin contraseña. `sudo -k` al terminar.
+- No script of ours runs as root; only `/usr/bin/sudo` with system binaries.
+- Remaining limit: the code that builds the command sits in a folder the user can write to. This
+  reduces the risk, it does not remove it.
+- Omarchy's floating launcher runs its text with `bash -c`: the terminal receives only a validated plan
+  id. Package names are checked against `pacman -Qq`.
+- Dustpan always asks on its own, even with passwordless sudo. `sudo -k` when done.
 
 ### Docker
-- Caché de build: regenerable. Imágenes: opt-in, marcando las que no tienen origen remoto.
-  Contenedores parados: uno a uno. Volúmenes: nunca.
-- Sin grupo `docker` (es el caso de esta máquina) medir requiere sudo: se ofrece sin tamaño.
+- Build cache: regenerated. Images: opt-in, flagging those with no remote origin. Stopped containers:
+  one by one. Volumes: never.
+- Without the `docker` group, measuring needs sudo: offered with unknown size.
 
-## 6. Funciones
+## 5. Features
 
-La columna **Versión** sigue el plan por etapas de la sección 8.
-
-| Función | omasweep | Cleaner | Versión |
+| Feature | omasweep | Cleaner | Version |
 |---|---|---|---|
-| Cachés de apps, navegadores y desarrollo | sí | parcial | 0.1 |
-| Modelos de IA de navegadores, shaders, Steam, Wine, Lutris, Spotify, Telegram, Kdenlive, JetBrains, nube | sí | parcial | 0.1 |
-| Apps abiertas y pausa del precalentado del navegador | sí | no | 0.1 |
-| Comando propio de cada herramienta | sí | parcial | 0.1 |
-| Versiones antiguas (mise, CLIs de IA), extensiones obsoletas | sí | no | 0.1 |
-| Docker y Podman | sí | Docker | 0.1 |
-| Modelos de IA y navegadores de test (opt-in) | sí | sí | 0.1 |
-| Builds de proyectos abandonados | sí | no | 0.1 |
-| pacman (y descargas parciales), journal, coredumps, AUR | sí | sí | 0.1 |
-| Flatpak (experimental: aquí no está instalado) | sí | no | 0.1 |
-| Instaladores viejos y descargas a medias | sí | no | 0.1 |
-| Vaciar papelera, también de discos externos | sí | sí | 0.1 |
-| Carpetas de caché sin clasificar | no | sí | 0.1 |
-| Lanzadores rotos (con `shlex` y `$TERMINAL`), archivos grandes | no | sí | 0.1 |
-| Exclusiones, solo/omitir objetivos, selección guardada | sí | sí | 0.1 |
-| Retenciones configurables (versiones, días, carpetas de proyectos) | sí | parcial | 0.1 |
-| Aviso de menos de 10 GB libres | sí | no | 0.1 |
-| Simulación, log, historial, CLI con JSON e IPC | sí | sí | 0.1 |
-| Panel gráfico, español e inglés | resumen | sí | 0.1 |
-| **Deshacer** (vía Papelera) | no | parcial | 0.1 |
-| **Desinstalador con restos** | no | no | 0.2 |
-| RAM por app, cerrar, forzar, procesos atascados | no | sí | 0.3 |
-| Mantenimiento (fuentes, base de lanzadores, DNS, TRIM, locate) | no | sí | 0.3 |
-| Escaneo programado y aviso tras `omarchy update` | hook | timer | 0.3 |
-| Huérfanos y snapshots (informativo; lo limpia Omarchy) | no | sí | 0.3 |
-| **Explorador de disco** | no | no | 1.0 |
+| App, browser and developer caches | yes | partial | 0.1 |
+| Browser AI models, shaders, Steam, Wine, Lutris, Spotify, Telegram, Kdenlive, JetBrains, cloud | yes | partial | 0.1 |
+| Running apps and pausing the browser warm-up | yes | no | 0.1 |
+| Each tool's own cleanup command | yes | partial | 0.1 |
+| Old versions (mise, AI CLIs), obsolete extensions | yes | no | 0.1 |
+| Docker and Podman | yes | Docker | 0.1 |
+| AI models and test browsers (opt-in) | yes | yes | 0.1 |
+| Stale project builds | yes | no | 0.1 |
+| pacman (and partial downloads), journal, coredumps, AUR | yes | yes | 0.1 |
+| Flatpak (experimental) | yes | no | 0.1 |
+| Old installers and unfinished downloads | yes | no | 0.1 |
+| Emptying the Trash, external drives included | yes | yes | 0.1 |
+| Unclassified cache folders | no | yes | 0.1 |
+| Broken launchers, large files | no | yes | 0.1 |
+| Exclusions, only/skip targets, saved selection | yes | yes | 0.1 |
+| Configurable retention (versions, days, project folders) | yes | partial | 0.1 |
+| Warning under 10 GiB free | yes | no | 0.1 |
+| Dry run, log, history, CLI with JSON, IPC | yes | yes | 0.1 |
+| Graphical panel, English and Spanish | summary | yes | 0.1 |
+| **Undo** (through the Trash) | no | partial | 0.1 |
+| **Uninstaller with leftovers** | no | no | 0.2 |
+| RAM per app, quit, force quit, stuck processes | no | yes | 0.3 |
+| Maintenance (fonts, launcher database, DNS, TRIM, locate) | no | yes | 0.3 |
+| Scheduled scan and notice after `omarchy update` | hook | timer | 0.3 |
+| Orphans and snapshots (informative; Omarchy cleans them) | no | yes | 0.3 |
+| **Disk explorer** | no | no | 1.0 |
 
-### Criterios
-- Journal: por antigüedad (4 semanas). Coredumps: sin preseleccionar, sirven para diagnosticar.
-- Huérfanos y snapshots: `omarchy update` ya los limpia; solo se muestran.
-- Espacio liberado: estimado y diferencia real de disco, por separado.
+### Criteria
+- Journal: by age (4 weeks). Coredumps: not preselected, they help diagnose crashes.
+- Orphans and snapshots: `omarchy update` already cleans them; only shown.
+- Freed space: the estimate and the real change on disk are reported separately.
 
-### Desinstalador (0.2)
-- Se apoya en lo que Omarchy ya trae (`omarchy-remove-launcher-entry` y `omarchy-remove-*`); lo nuestro
-  son los restos. Guardar `.desktop` e icono de las web apps antes, para poder deshacer.
-- Restos buscados antes, por coincidencia exacta, descartando los que use otra app. Se mueven solo si
-  la desinstalación terminó bien.
-- Nada preseleccionado. Solo caché y estado; datos y perfiles no se ofrecen.
-- `pacman -Rns` sin `--noconfirm`. `-n` borra configuración de `/etc` sin copia: se avisa.
+### Uninstaller (0.2)
+- Builds on what Omarchy already ships (`omarchy-remove-launcher-entry` and `omarchy-remove-*`); our
+  part is the leftovers. Save web apps' `.desktop` and icon first, so it can be undone.
+- Leftovers are found beforehand, by exact match, discarding any another app uses. They are moved only
+  if the uninstall succeeded.
+- Nothing preselected. Only cache and state; data and profiles are not offered.
+- `pacman -Rns` without `--noconfirm`. `-n` removes `/etc` configuration without a copy: say so.
 
-### Explorador de disco (1.0)
-- Primero solo lectura; después, mandar a la Papelera. Tamaños aproximados: el disco usa compresión.
+### Disk explorer (1.0)
+- Read-only first; moving to the Trash later. Sizes are approximate under compression.
 
 ### Snapshots
-`/home`, `/var/log` y la caché de pacman son subvolúmenes aparte y solo `/` tiene snapshots. Basta una
-nota en las acciones sobre `/` (desinstalar, coredumps, Docker).
+On a default Omarchy install `/home`, `/var/log` and the pacman cache are separate subvolumes and only
+`/` is snapshotted, so a note on the actions that touch `/` is enough.
 
-## 7. Verificación
+## 6. Verification
 
-- HOME falso: enlaces, carpeta cambiada entre escaneo y borrado, proyecto reactivado, plan manipulado
-  o caducado, carpeta padre de una ruta protegida, montajes, exclusiones, app abierta, nombres con
-  `;`, `$()` o saltos de línea, dos `apply` a la vez, `pacman` cancelado, papelera en otro sistema.
-- Cada protección se comprueba rompiéndola: el test debe fallar sin ella.
-- CI en un contenedor Arch. Panel probado en Omarchy real.
+- Fake HOME: links, a folder swapped between scan and removal, a project touched again, a tampered or
+  expired plan, the parent of a protected path, mounts, exclusions, an open app, names with `;`, `$()`
+  or newlines, two `apply` at once, a busy pacman, a Trash on another filesystem.
+- Every protection is checked by breaking it: a test must fail without it.
+- CI in an Arch container. The panel is tried on a real Omarchy.
 
-## 8. Etapas
+## 7. Stages
 
-- **0.1:** motor, limpieza, Papelera y panel. Primero solo escaneo y simulación; el borrado, cuando
-  pasen los tests adversos.
-- **0.2:** desinstalador.
-- **0.3:** RAM, mantenimiento y programación. Aquí se alcanza la paridad.
-- **1.0:** explorador de disco.
+- **0.1:** engine, cleanup, Trash and panel.
+- **0.2:** uninstaller.
+- **0.3:** RAM, maintenance and scheduling. Parity is reached here.
+- **1.0:** disk explorer.
 
-## 9. Licencia
+## 8. License
 
-MIT. Lo portado de omasweep y Omarchy Cleaner conserva su aviso de copyright.
-
-## 10. Decisiones tomadas
-
-1. Nombre: Dustpan.
-2. Desinstalador: solo caché y estado; datos y perfiles no se ofrecen.
-3. Publicación por etapas.
+MIT. What is ported from omasweep and Omarchy Cleaner keeps its copyright notice (see `NOTICE`).
