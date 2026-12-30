@@ -175,6 +175,16 @@ class Uninstall(Fake):
             uninstall.apply(self.ctx(), found["id"])
         self.assertIn("foo", self.installed)
 
+    def test_a_replaced_launcher_is_not_moved(self):
+        self.desktop("Mail", "Mail", 'omarchy-launch-webapp "https://example.com"')
+        found = self.plan("Mail")
+        path = self.home / ".local/share/applications/Mail.desktop"
+        text = path.read_text()
+        os.rename(path, f"{path}.approved")
+        path.write_text(text)
+        with self.assertRaises(uninstall.Error):
+            uninstall.apply(self.ctx(), found["id"])
+        self.assertTrue(path.exists())
 
 if __name__ == "__main__":
     unittest.main()

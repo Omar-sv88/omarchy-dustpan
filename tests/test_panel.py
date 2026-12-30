@@ -4,7 +4,7 @@ import os
 import unittest
 from unittest import mock
 
-from test_safety import Fake  # sets up sys.path
+from test_safety import Fake, ident  # sets up sys.path
 
 from dustpan import fsafe, plan as plans
 from dustpan.targets import Target
@@ -14,7 +14,7 @@ class Panel(Fake):
     def trash_one(self, rel="Downloads/old.iso", text="first"):
         path = self.put(rel, text)
         guard = fsafe.Guard(self.ctx())
-        return path, [fsafe.trash(guard, str(path)), str(path)]
+        return path, [fsafe.trash(guard, str(path), ident(str(path))), str(path)]
 
     def test_undo_does_not_bring_back_a_different_file_with_a_reused_name(self):
         first, entry = self.trash_one()

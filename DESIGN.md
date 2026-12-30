@@ -63,6 +63,9 @@ actions (excluding, forcing an app closed) show only once a row is opened.
   **folder that contains** one of those.
 - Synced folders are detected from each client's settings, not only by name.
 - Trash names are reused once it is emptied: undo checks the recorded original path first.
+- Deletion and Trash take the `[device, inode]` that was approved. A folder is checked through the
+  descriptor it is emptied from; a file or emptied folder is first renamed to a private name, checked
+  and then removed; a move to the Trash is checked again after it. Renames never replace anything.
 - The Trash uses `rename` on descriptors, not `gio trash` with a path. Another filesystem is refused
   rather than copied.
 - One `apply` at a time, and none during `omarchy update` or pacman.

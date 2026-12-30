@@ -283,6 +283,8 @@ def apply(ctx, plan_id):
             raise Error(now["problem"])
         if now["app"] != app or now["removes"] != found["removes"]:
             raise Error("the system changed since you looked: start again")
+        if [(i["path"], i["ident"]) for i in now["launcher"]] != [(i["path"], i["ident"]) for i in found["launcher"]]:
+            raise Error("the launcher changed since you looked: start again")
         if now["running"]:
             raise Error(f"close {app['name']} first")
 
@@ -312,7 +314,7 @@ def apply(ctx, plan_id):
                     skipped.append(f"in use: {item['path']}")
                     continue
                 try:
-                    trashed.append([fsafe.trash(guard, item["path"]), item["path"]])
+                    trashed.append([fsafe.trash(guard, item["path"], item["ident"]), item["path"]])
                     size += item["bytes"]
                 except fsafe.Refused as refusal:
                     skipped.append(str(refusal))

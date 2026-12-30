@@ -135,7 +135,7 @@ def path_target(row):
 def delete_items(target, ctx, guard, items):
     total = fsafe.Result()
     for item in items:
-        done = fsafe.remove(guard, item.path)
+        done = fsafe.remove(guard, item.path, item.ident)
         total.bytes += done.bytes
         total.removed += done.removed
         total.skipped += done.skipped
@@ -146,7 +146,7 @@ def delete_items(target, ctx, guard, items):
 def empty_items(target, ctx, guard, items):
     total = fsafe.Result()
     for item in items:
-        done = fsafe.remove(guard, item.path, contents_only=True)
+        done = fsafe.remove(guard, item.path, item.ident, contents_only=True)
         total.bytes += done.bytes
         total.removed += done.removed
         total.skipped += done.skipped
@@ -159,7 +159,7 @@ def trash_items(target, ctx, guard, items):
     total.trashed = []
     for item in items:
         try:
-            stored = fsafe.trash(guard, item.path)
+            stored = fsafe.trash(guard, item.path, item.ident)
         except fsafe.Refused as refusal:
             total.skipped.append(str(refusal))
             continue

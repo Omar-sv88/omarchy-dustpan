@@ -19,6 +19,11 @@ from dustpan.busy import Procs  # noqa: E402
 from dustpan.context import Context  # noqa: E402
 
 
+def ident(path):
+    info = os.lstat(path)
+    return [info.st_dev, info.st_ino]
+
+
 class Fake(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="dustpan-test-")).resolve()
@@ -105,26 +110,26 @@ class Deletion(Fake):
         guard = fsafe.Guard(self.ctx())
         shutil.rmtree(self.home / ".cache")
         (self.home / ".cache").symlink_to(self.outside)
-        result = fsafe.remove(guard, str(self.home / ".cache/pip"))
+        result = fsafe.remove(guard, str(self.home / ".cache/pip"), ident(str(self.home / ".cache/pip")))
         self.assertTrue(precious.exists())
         self.assertTrue(result.skipped)
 
     def test_outside_home_is_refused(self):
         precious = self.put("precious", base=self.outside)
-        result = fsafe.remove(fsafe.Guard(self.ctx()), str(precious))
+        result = fsafe.remove(fsafe.Guard(self.ctx()), str(precious), ident(str(precious)))
         self.assertTrue(precious.exists())
         self.assertTrue(result.skipped)
 
     def test_dot_dot_is_refused(self):
         precious = self.put("precious", base=self.outside)
-        fsafe.remove(fsafe.Guard(self.ctx()), f"{self.home}/../outside/precious")
+        fsafe.remove(fsafe.Guard(self.ctx()), f"{self.home}/../outside/precious", ident(f"{self.home}/../outside/precious"))
         self.assertTrue(precious.exists())
 
     def test_home_and_xdg_roots_are_never_removed(self):
         self.put(".cache/a")
         guard = fsafe.Guard(self.ctx())
         for path in (self.home, self.home / ".cache"):
-            fsafe.remove(guard, str(path))
+            fsafe.remove(guard, str(path), ident(str(path)))
             self.assertTrue((self.home / ".cache/a").exists())
 
     def test_mount_point_inside_a_cache_stays(self):
@@ -145,7 +150,7 @@ class Deletion(Fake):
 
     def test_secret_tree_inside_a_match_stays(self):
         secret = self.put(".ssh/id")
-        result = fsafe.remove(fsafe.Guard(self.ctx()), str(self.home / ".ssh"))
+        result = fsafe.remove(fsafe.Guard(self.ctx()), str(self.home / ".ssh"), ident(str(self.home / ".ssh")))
         self.assertTrue(secret.exists())
         self.assertTrue(result.skipped)
 
@@ -331,7 +336,7 @@ class Guards(Fake):
     def test_unreadable_folder_is_removed(self):
         closed = self.put(".cache/pip/closed/file").parent
         os.chmod(closed, 0)
-        result = fsafe.remove(fsafe.Guard(self.ctx()), str(self.home / ".cache/pip"))
+        result = fsafe.remove(fsafe.Guard(self.ctx()), str(self.home / ".cache/pip"), ident(str(self.home / ".cache/pip")))
         self.assertEqual(result.failed, [])
         self.assertFalse((self.home / ".cache/pip").exists())
 
@@ -377,21 +382,21 @@ class Trash(Fake):
     def test_folder_holding_a_secret_is_not_moved(self):
         secret = self.put("stuff/deep/.ssh/id")
         with self.assertRaises(fsafe.Refused):
-            fsafe.trash(fsafe.Guard(self.ctx()), str(self.home / "stuff"))
+            fsafe.trash(fsafe.Guard(self.ctx()), str(self.home / "stuff"), ident(str(self.home / "stuff")))
         self.assertTrue(secret.exists())
 
     def test_parent_of_an_exclusion_is_not_moved(self):
         kept = self.put("stuff/keep/me")
         self.config(exclude=["~/stuff/keep"])
         with self.assertRaises(fsafe.Refused):
-            fsafe.trash(fsafe.Guard(self.ctx()), str(self.home / "stuff"))
+            fsafe.trash(fsafe.Guard(self.ctx()), str(self.home / "stuff"), ident(str(self.home / "stuff")))
         self.assertTrue(kept.exists())
 
     def test_other_filesystem_is_refused_not_copied(self):
         path = self.put("a.iso")
-        with mock.patch("os.rename", side_effect=OSError(errno.EXDEV, "x")):
+        with mock.patch.object(fsafe, "rename_noreplace", side_effect=OSError(errno.EXDEV, "x")):
             with self.assertRaises(fsafe.Refused):
-                fsafe.trash(fsafe.Guard(self.ctx()), str(path))
+                fsafe.trash(fsafe.Guard(self.ctx()), str(path), ident(str(path)))
         self.assertTrue(path.exists())
         self.assertEqual(os.listdir(self.home / ".local/share/Trash/info"), [])
 

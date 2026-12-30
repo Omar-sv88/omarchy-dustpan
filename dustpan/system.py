@@ -148,6 +148,11 @@ def flatpak_unused_target():
 
 # --- developer tools with their own prune ------------------------------------
 
+def folder_ident(path):
+    info = os.lstat(path)
+    return info.st_dev, info.st_ino
+
+
 def tool_target(id, label, tool, directories, argv, tier="regen", busy=(), size_of=None):
     """Use the tool's command; delete the folders only if it is gone or holds an exclusion."""
 
@@ -160,7 +165,10 @@ def tool_target(id, label, tool, directories, argv, tier="regen", busy=(), size_
             target.busy.append(tool)
             return []
         size = sum(size_of(ctx, guard, d) if size_of else fsafe.disk_usage(guard, d) for d in dirs)
-        return one(", ".join(short(ctx, d) for d in dirs), size, id)
+        found = one(", ".join(short(ctx, d) for d in dirs), size, id)
+        for item in found:  # which folders were looked at, in case they are deleted by hand
+            item.ident = [[d, *folder_ident(d)] for d in dirs]
+        return found
 
     def clean(target, ctx, guard, items):
         dirs = [d for d in directories(ctx) if os.path.isdir(d) and usable(guard, d)]
@@ -168,8 +176,9 @@ def tool_target(id, label, tool, directories, argv, tier="regen", busy=(), size_
         if ctx.which(tool) and not excluded:
             return command_result(ctx, [argv], sum(i.bytes for i in items))
         total = fsafe.Result()
+        approved = {path: ident for item in items for path, *ident in item.ident}
         for directory in dirs:
-            done = fsafe.remove(guard, directory, contents_only=True)
+            done = fsafe.remove(guard, directory, approved.get(directory), contents_only=True)
             total.bytes += done.bytes
             total.skipped += done.skipped
             total.failed += done.failed

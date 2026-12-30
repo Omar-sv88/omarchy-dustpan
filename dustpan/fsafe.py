@@ -7,11 +7,13 @@ Btrfs subvolume.
 """
 
 import configparser
+import ctypes
 import errno
 import fnmatch
 import glob
 import json
 import os
+import secrets
 import stat
 import time
 import urllib.parse
@@ -31,6 +33,23 @@ KEEP_DIRS = (".cache", ".config", ".local", ".local/share", ".local/state", ".va
 
 class Refused(Exception):
     pass
+
+
+AT_FDCWD = -100
+RENAME_NOREPLACE = 1
+_libc = ctypes.CDLL(None, use_errno=True)
+
+
+def rename_noreplace(name, new_name, src_dir_fd=AT_FDCWD, dst_dir_fd=AT_FDCWD):
+    """rename() that fails instead of replacing what is already at the destination."""
+    if _libc.renameat2(src_dir_fd, os.fsencode(name), dst_dir_fd, os.fsencode(new_name), RENAME_NOREPLACE):
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code))
+
+
+def same(info, ident):
+    """Whether info is the file that was approved: same device and inode."""
+    return ident is not None and [info.st_dev, info.st_ino] == list(ident)
 
 
 def cloud_dirs(ctx):
@@ -196,13 +215,34 @@ def _open_child(parent_fd, name):
         return os.open(name, DIR_FLAGS, dir_fd=parent_fd)
 
 
+def _writable(parent_fd, action):
+    """Run action, making a read-only parent writable if that is what stops it."""
+    try:
+        action()
+    except PermissionError:
+        os.fchmod(parent_fd, stat.S_IMODE(os.fstat(parent_fd).st_mode) | 0o700)
+        action()
+
+
+def _take(parent_fd, name, ident):
+    """Rename an approved entry to a private name, so a later swap of its path cannot
+    change what gets removed. Returns that name, or None if it is not the approved one."""
+    if not same(os.stat(name, dir_fd=parent_fd, follow_symlinks=False), ident):
+        return None
+    private = f".dustpan-{secrets.token_hex(8)}"
+    _writable(parent_fd, lambda: rename_noreplace(name, private, parent_fd, parent_fd))
+    if same(os.stat(private, dir_fd=parent_fd, follow_symlinks=False), ident):
+        return private
+    try:
+        rename_noreplace(private, name, parent_fd, parent_fd)
+    except OSError as error:  # something new has the name: leave both
+        raise Refused(f"replaced while removing, now named {private}") from error
+    return None
+
+
 def _unlink(parent_fd, name, info, result, path):
     try:
-        try:
-            os.unlink(name, dir_fd=parent_fd)
-        except PermissionError:
-            os.fchmod(parent_fd, stat.S_IMODE(os.fstat(parent_fd).st_mode) | 0o700)
-            os.unlink(name, dir_fd=parent_fd)
+        _writable(parent_fd, lambda: os.unlink(name, dir_fd=parent_fd))
     except FileNotFoundError:
         return
     except OSError:
@@ -213,8 +253,44 @@ def _unlink(parent_fd, name, info, result, path):
         result.bytes += info.st_blocks * 512
 
 
-def _remove_entry(guard, parent_fd, name, path, device, result):
-    """Remove one entry. Returns False when something inside it had to stay."""
+def _delete_approved(parent_fd, name, info, ident, result, path):
+    """Delete a file, or a folder already emptied, only if it is still the approved one."""
+    try:
+        private = _take(parent_fd, name, ident)
+    except Refused as refusal:
+        result.failed.append(f"{refusal}: {path}")
+        return False
+    except FileNotFoundError:
+        return True
+    except OSError:
+        result.failed.append(path)
+        return False
+    if private is None:
+        result.skipped.append(f"replaced since the scan: {path}")
+        return False
+    try:
+        if stat.S_ISDIR(info.st_mode):
+            os.rmdir(private, dir_fd=parent_fd)
+        else:
+            os.unlink(private, dir_fd=parent_fd)
+    except OSError:
+        result.failed.append(path)
+        try:
+            rename_noreplace(private, name, parent_fd, parent_fd)
+        except OSError:
+            result.failed.append(f"left as {private}: {path}")
+        return False
+    result.removed += 1
+    if not stat.S_ISDIR(info.st_mode) and info.st_nlink == 1:
+        result.bytes += info.st_blocks * 512
+    return True
+
+
+def _remove_entry(guard, parent_fd, name, path, device, result, ident=False):
+    """Remove one entry. Returns False when something inside it had to stay.
+
+    ident is given for an entry the user approved; what is inside an approved
+    folder is walked through that folder's descriptor and needs none."""
     if guard.protected(path) or path in guard.keep:
         result.skipped.append(path)
         return False
@@ -229,6 +305,8 @@ def _remove_entry(guard, parent_fd, name, path, device, result):
         result.skipped.append(path)
         return False
     if not stat.S_ISDIR(info.st_mode):
+        if ident is not False:
+            return _delete_approved(parent_fd, name, info, ident, result, path)
         before = len(result.failed)
         _unlink(parent_fd, name, info, result, path)
         return len(result.failed) == before
@@ -238,11 +316,16 @@ def _remove_entry(guard, parent_fd, name, path, device, result):
         result.failed.append(path)
         return False
     try:
+        if ident is not False and not same(os.fstat(fd), ident):
+            result.skipped.append(f"replaced since the scan: {path}")
+            return False
         empty = os.fstat(fd).st_dev == device and _empty(guard, fd, path, device, result)
     finally:
         os.close(fd)
     if not empty:
         return False
+    if ident is not False:
+        return _delete_approved(parent_fd, name, info, ident, result, path)
     try:
         os.rmdir(name, dir_fd=parent_fd)
     except OSError:
@@ -265,8 +348,10 @@ def _empty(guard, fd, path, device, result):
     return empty
 
 
-def remove(guard, path, contents_only=False):
-    """Delete a path, or only what is inside it. Protected entries stay behind."""
+def remove(guard, path, ident, contents_only=False):
+    """Delete a path, or only what is inside it. Protected entries stay behind.
+
+    ident is the [device, inode] that was approved; anything else at path stays."""
     result = Result()
     try:
         parent, name, device = guard.open_parent(path) if not contents_only else _open_for_contents(guard, path)
@@ -286,14 +371,16 @@ def remove(guard, path, contents_only=False):
                 result.skipped.append(path)
                 return result
             try:
-                if os.fstat(fd).st_dev == device:
+                if not same(os.fstat(fd), ident):
+                    result.skipped.append(f"replaced since the scan: {path}")
+                elif os.fstat(fd).st_dev == device:
                     _empty(guard, fd, path, device, result)
                 else:
                     result.skipped.append(path)
             finally:
                 os.close(fd)
         else:
-            _remove_entry(guard, parent, name, path, device, result)
+            _remove_entry(guard, parent, name, path, device, result, ident)
     finally:
         os.close(parent)
     return result
@@ -331,8 +418,8 @@ def _raise(error):
     raise Refused(f"cannot inspect {error.filename}")
 
 
-def trash(guard, path):
-    """Move to the freedesktop Trash. Returns the name it got there."""
+def trash(guard, path, ident):
+    """Move the approved entry to the freedesktop Trash. Returns the name it got there."""
     ctx = guard.ctx
     if holds_protected(guard, path):
         raise Refused(f"holds protected files: {path}")
@@ -345,7 +432,10 @@ def trash(guard, path):
         os.makedirs(info, mode=0o700, exist_ok=True)
         files_fd = os.open(files, DIR_FLAGS)
         try:
-            if os.fstat(files_fd).st_dev != device or os.stat(name, dir_fd=parent, follow_symlinks=False).st_dev != device:
+            current = os.stat(name, dir_fd=parent, follow_symlinks=False)
+            if not same(current, ident):
+                raise Refused(f"replaced since the scan: {path}")
+            if os.fstat(files_fd).st_dev != device or current.st_dev != device:
                 raise Refused(f"on another filesystem than the Trash: {path}")
             stored, number = name, 1
             while True:
@@ -362,11 +452,20 @@ def trash(guard, path):
                 quoted = urllib.parse.quote(os.fsencode(path))
                 out.write(f"[Trash Info]\nPath={quoted}\nDeletionDate={time.strftime('%Y-%m-%dT%H:%M:%S')}\n")
             try:
-                os.rename(name, stored, src_dir_fd=parent, dst_dir_fd=files_fd)
+                rename_noreplace(name, stored, parent, files_fd)
             except OSError as error:
                 os.unlink(record)
                 reason = "on another filesystem than the Trash" if error.errno == errno.EXDEV else error.strerror
                 raise Refused(f"{reason}: {path}") from error
+            if not same(os.stat(stored, dir_fd=files_fd, follow_symlinks=False), ident):
+                # Swapped as it was being moved: put it back. If something else has taken
+                # the path since, it stays in the Trash with its record.
+                try:
+                    rename_noreplace(stored, name, files_fd, parent)
+                except OSError as error:
+                    raise Refused(f"replaced while moving, now in the Trash as {stored}: {path}") from error
+                os.unlink(record)
+                raise Refused(f"replaced since the scan: {path}")
         finally:
             os.close(files_fd)
     except OSError as error:
@@ -406,7 +505,10 @@ def restore(guard, stored, original):
     try:
         if os.path.lexists(original):
             raise Refused(f"something else is there now: {original}")
-        os.rename(source, name, dst_dir_fd=parent)
+        try:
+            rename_noreplace(source, name, dst_dir_fd=parent)
+        except FileExistsError:
+            raise Refused(f"something else is there now: {original}") from None
     finally:
         os.close(parent)
     try:
