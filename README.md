@@ -2,8 +2,9 @@
 
 Clean caches, old versions and leftovers on Omarchy 4.6+, carefully.
 
-**Status: 0.1, early.** Cleanup, Trash and the bar panel; the panel has had little real-world use. The uninstaller (0.2), memory and
-maintenance (0.3) and the disk explorer (1.0) are not built yet; see [DESIGN.md](DESIGN.md).
+**Status: 0.2, early.** Cleanup, Trash, uninstaller and the bar panel, with little real-world use so
+far. Memory and maintenance (0.3) and the disk explorer (1.0) are not built yet; see
+[DESIGN.md](DESIGN.md).
 
 ## How it behaves
 
@@ -17,6 +18,19 @@ maintenance (0.3) and the disk explorer (1.0) are not built yet; see [DESIGN.md]
 - Nothing of Dustpan runs as root: `sudo` only receives system binaries, in a terminal.
   The code that builds that command lives in your plugin folder, which your user can write to.
 - No network, no telemetry.
+
+## Uninstalling apps
+
+The **Uninstall** tab lists apps with a launcher: pacman and AUR packages, Omarchy web apps and
+terminal apps, and Flatpak (experimental).
+
+- Packages are removed by `pacman -Rns` in a terminal, where pacman asks for itself. Dustpan refuses
+  if another package needs it, or if a core part of the desktop would go too. Removing a package
+  cannot be undone, and its `/etc` settings go without a copy.
+- Leftovers are only cache, state and logs in folders named exactly after the app. Configuration and
+  data, where profiles and saves live, are never offered. Nothing is preselected.
+- A web app or terminal app is its launcher and icon: they move to the Trash and can be restored.
+- Command line tools without a launcher are not listed.
 
 ## Install
 
@@ -34,6 +48,9 @@ bin/dustpan scan --items          # look, remove nothing
 bin/dustpan clean --dry-run       # what the preselected cleanup would do
 bin/dustpan clean                 # asks before removing
 bin/dustpan apply PLAN --item large-files=/path/to/file
+bin/dustpan apps                  # apps that can be uninstalled
+bin/dustpan uninstall-plan ID     # what it would do; changes nothing
+bin/dustpan uninstall PLAN --leftover PATH
 bin/dustpan history
 bin/dustpan undo ID               # restore what a cleanup moved to the Trash
 bin/dustpan exclude add '~/Projects/keep-this'

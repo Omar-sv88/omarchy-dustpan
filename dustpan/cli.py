@@ -4,10 +4,10 @@ import argparse
 import json
 import sys
 
-from . import fsafe, plan as plans
-from .context import Context
+from . import fsafe, plan as plans, uninstall
+from .context import write_json, Context
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 
 def human(size):
@@ -88,6 +88,14 @@ def parser():
     clean.add_argument("--only", type=ids, default=[])
     clean.add_argument("--yes", action="store_true")
     clean.add_argument("--dry-run", action="store_true")
+    add("apps", "apps that can be uninstalled")
+    add("uninstall-plan", "what uninstalling an app would do; changes nothing").add_argument("app")
+    for name, help in (("uninstall-select", "choose leftovers in a plan"), ("uninstall", "uninstall from a plan")):
+        command = add(name, help)
+        command.add_argument("plan")
+        command.add_argument("--leftover", action="append", default=[], metavar="PATH")
+        if name == "uninstall":
+            command.add_argument("--yes", action="store_true", help="do not ask (web apps and TUIs only)")
     add("status", "last scan")
     add("history", "past cleanups")
     add("undo", "restore what a cleanup moved to the Trash").add_argument("id")
@@ -143,6 +151,49 @@ def run_apply(ctx, found, chosen, args):
     return 4 if any(t["failed"] for t in record["targets"]) else 0
 
 
+def show_uninstall(found, chosen=None):
+    app = found["app"]
+    print(f"  {clean_text(app['name'])} ({app['kind']})")
+    if found["problem"]:
+        print(f"  Cannot be uninstalled: {clean_text(found['problem'])}")
+        return
+    if found["removes"]:
+        print("  pacman will remove: " + clean_text(", ".join(found["removes"])))
+        print("  Their settings in /etc go too, without a copy.")
+    for item in found["launcher"]:
+        print(f"  to Trash: {clean_text(item['label'])}")
+    for item in found["leftovers"]:
+        mark = "" if chosen is None else "[x] " if item["path"] in chosen else "[ ] "
+        print(f"  leftover: {mark}{clean_text(item['label'])}  {human(item['bytes'])}")
+    if found["running"]:
+        print("  It is running: close it first.")
+
+
+def run_uninstall(ctx, args):
+    found = uninstall.load(ctx, args.plan)
+    if args.leftover:
+        found = uninstall.select(ctx, args.plan, args.leftover)
+    needs_terminal = found["app"]["kind"] in ("package", "flatpak")
+    tty = sys.stdin.isatty()
+    if needs_terminal and not tty:
+        raise plans.Error("uninstalling this needs a terminal")
+    if needs_terminal or not args.yes:
+        if not tty:
+            raise plans.Error("no terminal to confirm in: pass --yes")
+        show_uninstall(found, found["chosen"])
+        if input("\n  Uninstall? Chosen leftovers go to the Trash. [y/N] ").strip().lower() not in ("y", "yes"):
+            print("  Cancelled. Nothing was touched.")
+            # Tells a panel waiting on this terminal to stop.
+            write_json(f"{ctx.state_dir}/last-result.json", {"id": args.plan, "cancelled": True})
+            return 3
+    record = uninstall.apply(ctx, args.plan)
+    if args.json:
+        print(json.dumps(record))
+    else:
+        show_result(record)
+    return 4 if any(t["failed"] for t in record["targets"]) else 0
+
+
 def main(argv=None, ctx=None):
     args = parser().parse_args(argv)
     try:
@@ -172,6 +223,24 @@ def main(argv=None, ctx=None):
             chosen = plans.choose(found, [e["id"] for e in found["targets"] if e["id"] in args.only
                                           and e["items"] and not e["perItem"]] if args.only else [])
             return run_apply(ctx, found, chosen, args)
+        elif args.command == "apps":
+            found = uninstall.apps(ctx)
+            if args.json:
+                print(json.dumps(found))
+            for app in [] if args.json else found:
+                print(f"  {clean_text(app['id']):<40} {app['kind']:<8} {clean_text(app['name'])}")
+        elif args.command == "uninstall-plan":
+            found = uninstall.make_plan(ctx, args.app)
+            if args.json:
+                print(json.dumps(found))
+            else:
+                show_uninstall(found)
+                print(f"  Plan {found['id']}: dustpan uninstall {found['id']} [--leftover PATH]")
+        elif args.command == "uninstall-select":
+            uninstall.select(ctx, args.plan, args.leftover)
+            print(json.dumps({"ok": True, "plan": args.plan}))
+        elif args.command == "uninstall":
+            return run_uninstall(ctx, args)
         elif args.command == "status":
             try:
                 with open(f"{ctx.state_dir}/last-scan.json", errors="surrogateescape") as handle:

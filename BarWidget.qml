@@ -24,11 +24,12 @@ BarWidget {
   property bool confirming: false
   property string waitingFor: "" // plan id running in a terminal
   property real scannedAt: 0
+  property string tab: "clean"
 
   readonly property string cli: decodeURIComponent(
     Qt.resolvedUrl("bin/dustpan").toString().replace(/^file:\/\//, ""))
   readonly property string stateDir: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/dustpan"
-  readonly property bool busy: scanProc.running || selectProc.running || applyProc.running || undoProc.running
+  readonly property bool busy: scanProc.running || selectProc.running || applyProc.running || undoProc.running || uninstaller.busy
   readonly property color fg: Commons.Color.popups.text
   readonly property color dim: Util.alpha(fg, 0.62)
   readonly property var targets: plan ? plan.targets : []
@@ -95,6 +96,25 @@ BarWidget {
     expanded = next
   }
 
+  function showTab(name) {
+    tab = name
+    error = ""
+    confirming = false
+    if (name === "uninstall") { uninstaller.back(); uninstaller.load() }
+    else if (!busy && waitingFor === "" && Date.now() - scannedAt > 60000) scan()
+  }
+
+  // Anything that needs sudo happens where the user can read it. The terminal
+  // gets a command name and a validated plan id, nothing else.
+  function runInTerminal(command, planId) {
+    if (!/^[0-9a-f]{16}$/.test(planId)) return
+    result = null
+    waitingFor = planId
+    Quickshell.execDetached(["omarchy-launch-floating-terminal-with-presentation",
+                             Util.shellQuote(cli) + " " + command + " " + planId])
+    popupOpen = false
+  }
+
   function scan() {
     if (busy) return
     error = ""
@@ -141,12 +161,7 @@ BarWidget {
     try { answer = JSON.parse(text) } catch (e) { error = strings.t("error.clean"); return }
     if (answer.ok === false) { error = answer.error; return }
     if (needsSudo) {
-      // The terminal gets nothing but the plan id; it lists and asks again.
-      if (!/^[0-9a-f]{16}$/.test(plan.id)) return
-      waitingFor = plan.id
-      Quickshell.execDetached(["omarchy-launch-floating-terminal-with-presentation",
-                               Util.shellQuote(cli) + " apply " + plan.id])
-      popupOpen = false
+      runInTerminal("apply", plan.id)
     } else {
       applyProc.command = [cli, "apply", plan.id, "--yes", "--json"]
       applyProc.running = true
@@ -157,11 +172,13 @@ BarWidget {
     var record
     try { record = JSON.parse(text) } catch (e) { error = strings.t("error.clean"); return }
     if (record.ok === false) { error = record.error; return }
+    if (record.cancelled) return
     result = record
     plan = null
     picked = ({})
     scannedAt = 0
     Qt.callLater(scan)
+    if (tab === "uninstall") Qt.callLater(uninstaller.load)
   }
 
   implicitWidth: button.implicitWidth
@@ -184,7 +201,12 @@ BarWidget {
     id: undoProc
     stdout: StdioCollector {
       waitForEnd: true
-      onStreamFinished: { root.result = null; root.scannedAt = 0; Qt.callLater(root.scan) }
+      onStreamFinished: {
+        root.result = null
+        root.scannedAt = 0
+        Qt.callLater(root.scan)
+        if (root.tab === "uninstall") Qt.callLater(uninstaller.load)
+      }
     }
   }
 
@@ -218,6 +240,7 @@ BarWidget {
     function close(): void { root.close() }
     function toggle(): void { root.toggle() }
     function scan(): void { root.scan() }
+    function showUninstall(): void { root.open(); root.showTab("uninstall") }
   }
 
   WidgetButton {
@@ -252,7 +275,8 @@ BarWidget {
     owner: root
     open: root.popupOpen
     contentWidth: popup.fittedContentWidth(Style.space(460))
-    contentHeight: popup.fittedContentHeight(header.implicitHeight + list.contentHeight + footer.implicitHeight + Style.space(24))
+    contentHeight: popup.fittedContentHeight(header.implicitHeight + Style.space(24)
+      + (root.tab === "clean" ? list.contentHeight + footer.implicitHeight : uninstaller.implicitHeight))
 
     Item {
       anchors.fill: parent
@@ -263,12 +287,29 @@ BarWidget {
         spacing: Style.space(4)
 
         Label { text: "Dustpan"; font.pixelSize: Style.font.subtitle; font.bold: true }
+        Row {
+          spacing: Style.space(8)
+          Repeater {
+            model: ["clean", "uninstall"]
+            Button {
+              required property string modelData
+              text: strings.t("tab." + modelData)
+              foreground: root.fg
+              bordered: true
+              selected: root.tab === modelData
+              onClicked: root.showTab(modelData)
+            }
+          }
+        }
         Label {
           width: parent.width
           wrapMode: Text.Wrap
           color: root.dim
           font.pixelSize: Style.font.bodySmall
-          text: scanProc.running ? strings.t("status.scanning")
+          visible: text !== ""
+          text: root.tab === "uninstall"
+              ? (root.waitingFor !== "" ? strings.t("status.terminal") : uninstaller.busy ? strings.t("status.working") : "")
+            : scanProc.running ? strings.t("status.scanning")
             : applyProc.running ? strings.t("status.cleaning")
             : root.waitingFor !== "" ? strings.t("status.terminal")
             : root.plan ? strings.t("status.summary").arg(root.human(root.plan.totalBytes)).arg(root.human(root.plan.freeBytes))
@@ -291,8 +332,11 @@ BarWidget {
           font.pixelSize: Style.font.bodySmall
           text: {
             if (!root.result) return ""
-            var lines = [strings.t("result.removed").arg(root.human(root.result.estimatedBytes))
-                           .arg(root.human(Math.max(0, root.result.freedBytes)))]
+            var first = root.result.targets[0]
+            var lines = first && first.label.indexOf("Uninstall ") === 0
+              ? [strings.t(first.removed ? "result.uninstalled" : "result.notUninstalled").arg(first.label.slice(10))]
+              : [strings.t("result.removed").arg(root.human(root.result.estimatedBytes))
+                   .arg(root.human(Math.max(0, root.result.freedBytes)))]
             if (root.result.trashedBytes > 0)
               lines.push(strings.t("result.trashed").arg(root.human(root.result.trashedBytes)))
             var skipped = 0, failed = 0
@@ -322,9 +366,10 @@ BarWidget {
         id: list
         anchors.top: header.bottom
         anchors.topMargin: Style.space(12)
-        anchors.bottom: footer.top
+        anchors.bottom: root.tab === "clean" ? footer.top : parent.bottom
         anchors.bottomMargin: Style.space(12)
         width: parent.width
+        visible: root.tab === "clean"
         clip: true
         spacing: Style.space(8)
         model: root.targets
@@ -425,8 +470,24 @@ BarWidget {
         }
       }
 
+      Uninstall {
+        id: uninstaller
+        visible: root.tab === "uninstall"
+        anchors.fill: list
+        cli: root.cli
+        strings: strings
+        fg: root.fg
+        dim: root.dim
+        human: root.human
+        onStarted: { root.result = null; root.error = "" }
+        onFailed: function(message) { root.error = message }
+        onTerminalWanted: function(planId) { root.runInTerminal("uninstall", planId) }
+        onFinished: function(text) { root.acceptResult(text) }
+      }
+
       Column {
         id: footer
+        visible: root.tab === "clean"
         anchors.bottom: parent.bottom
         width: parent.width
         spacing: Style.space(6)

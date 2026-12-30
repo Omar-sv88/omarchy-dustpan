@@ -113,8 +113,9 @@ tests/                 fake HOME, no root
 - Freed space: the estimate and the real change on disk are reported separately.
 
 ### Uninstaller (0.2)
-- Builds on what Omarchy already ships (`omarchy-remove-launcher-entry` and `omarchy-remove-*`); our
-  part is the leftovers. Save web apps' `.desktop` and icon first, so it can be undone.
+- Tells apps apart the way `omarchy-remove-launcher-entry` does. It does not call Omarchy's removal
+  scripts: they delete with `rm`, skip pacman's confirmation or remove user data.
+- A web app or terminal app is uninstalled by moving its `.desktop` and icon to the Trash.
 - Leftovers are found beforehand, by exact match, discarding any another app uses. They are moved only
   if the uninstall succeeded.
 - Nothing preselected. Only cache and state; data and profiles are not offered.

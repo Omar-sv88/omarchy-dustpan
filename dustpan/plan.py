@@ -162,6 +162,21 @@ def needs_sudo(plan, chosen):
     return [t["label"] for t in plan["targets"] if t["id"] in chosen and t["sudo"]]
 
 
+def record_history(ctx, plan_id, freed, outcome, trashed):
+    os.sync()
+    record = {
+        "id": plan_id, "at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "estimatedBytes": sum(o["bytes"] for o in outcome if not o["trashed"]),
+        "trashedBytes": sum(o["bytes"] for o in outcome if o["trashed"]),
+        "freedBytes": freed, "trashed": trashed, "targets": outcome,
+    }
+    os.makedirs(ctx.state_dir, exist_ok=True)
+    with open(f"{ctx.state_dir}/history.jsonl", "a", encoding="utf-8", errors="surrogateescape") as out:
+        out.write(json.dumps(record) + "\n")
+    write_json(f"{ctx.state_dir}/last-result.json", record)
+    return record
+
+
 def apply(ctx, plan_id, chosen, report=lambda line: None):
     with Lock(ctx):
         plan = load(ctx, plan_id)
@@ -198,17 +213,7 @@ def apply(ctx, plan_id, chosen, report=lambda line: None):
         finally:
             if asked_sudo:
                 ctx.run([SUDO, "-k"])
-            os.sync()
-            record = {
-                "id": plan_id, "at": time.strftime("%Y-%m-%dT%H:%M:%S"),
-                "estimatedBytes": sum(o["bytes"] for o in outcome if not o["trashed"]),
-                "trashedBytes": sum(o["bytes"] for o in outcome if o["trashed"]),
-                "freedBytes": free_bytes(ctx.home) - before, "trashed": trashed, "targets": outcome,
-            }
-            os.makedirs(ctx.state_dir, exist_ok=True)
-            with open(f"{ctx.state_dir}/history.jsonl", "a", encoding="utf-8", errors="surrogateescape") as out:
-                out.write(json.dumps(record) + "\n")
-            write_json(f"{ctx.state_dir}/last-result.json", record)
+            record = record_history(ctx, plan_id, free_bytes(ctx.home) - before, outcome, trashed)
     return record
 
 
