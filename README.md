@@ -38,6 +38,15 @@ To remove it, turn the weekly scan off first if you turned it on, then:
 omarchy plugin remove io.github.omar-sv88.dustpan
 ```
 
+## Requirements
+
+Omarchy 4.6 or later and Python 3 (`/usr/bin/python3`). No Python packages are needed.
+
+Everything else is optional: a section only shows up, or only works, when its tool is installed.
+`paccache` (pacman-contrib), Docker, Podman, Flatpak, Snapper, mise and the developer tools whose
+caches are cleaned (pnpm, uv, Go). Some system cleanups and maintenance jobs ask for `sudo` in a
+terminal.
+
 ## Safe by design
 
 - **Nothing runs on its own.** Opening the panel shows the last result and its age. A check removes
