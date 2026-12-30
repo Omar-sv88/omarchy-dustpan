@@ -25,11 +25,13 @@ BarWidget {
   property string waitingFor: "" // plan id running in a terminal
   property real scannedAt: 0
   property string tab: "clean"
+  property string notice: ""
+  readonly property Item page: tab === "uninstall" ? uninstaller : tab === "memory" ? memoryView : maintainView
 
   readonly property string cli: decodeURIComponent(
     Qt.resolvedUrl("bin/dustpan").toString().replace(/^file:\/\//, ""))
   readonly property string stateDir: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/dustpan"
-  readonly property bool busy: scanProc.running || selectProc.running || applyProc.running || undoProc.running || uninstaller.busy
+  readonly property bool busy: scanProc.running || selectProc.running || applyProc.running || undoProc.running || uninstaller.busy || memoryView.busy || maintainView.busy
   readonly property color fg: Commons.Color.popups.text
   readonly property color dim: Util.alpha(fg, 0.62)
   readonly property var targets: plan ? plan.targets : []
@@ -100,7 +102,10 @@ BarWidget {
     tab = name
     error = ""
     confirming = false
+    notice = ""
     if (name === "uninstall") { uninstaller.back(); uninstaller.load() }
+    else if (name === "memory") memoryView.load()
+    else if (name === "maintain") maintainView.load()
     else if (!busy && waitingFor === "" && Date.now() - scannedAt > 60000) scan()
   }
 
@@ -112,6 +117,14 @@ BarWidget {
     waitingFor = planId
     Quickshell.execDetached(["omarchy-launch-floating-terminal-with-presentation",
                              Util.shellQuote(cli) + " " + command + " " + planId])
+    popupOpen = false
+  }
+
+  // Only a job name from the CLI's fixed list reaches the terminal.
+  function runJob(task) {
+    if (!/^[a-z]+$/.test(task)) return
+    Quickshell.execDetached(["omarchy-launch-floating-terminal-with-presentation",
+                             Util.shellQuote(cli) + " maintain " + task])
     popupOpen = false
   }
 
@@ -240,7 +253,11 @@ BarWidget {
     function close(): void { root.close() }
     function toggle(): void { root.toggle() }
     function scan(): void { root.scan() }
-    function showUninstall(): void { root.open(); root.showTab("uninstall") }
+    function show(tab: string): void {
+      if (["clean", "uninstall", "memory", "maintain"].indexOf(tab) < 0) return
+      root.open()
+      root.showTab(tab)
+    }
   }
 
   WidgetButton {
@@ -276,7 +293,7 @@ BarWidget {
     open: root.popupOpen
     contentWidth: popup.fittedContentWidth(Style.space(460))
     contentHeight: popup.fittedContentHeight(header.implicitHeight + Style.space(24)
-      + (root.tab === "clean" ? list.contentHeight + footer.implicitHeight : uninstaller.implicitHeight))
+      + (root.tab === "clean" ? list.contentHeight + footer.implicitHeight : root.page.implicitHeight))
 
     Item {
       anchors.fill: parent
@@ -290,7 +307,7 @@ BarWidget {
         Row {
           spacing: Style.space(8)
           Repeater {
-            model: ["clean", "uninstall"]
+            model: ["clean", "uninstall", "memory", "maintain"]
             Button {
               required property string modelData
               text: strings.t("tab." + modelData)
@@ -309,6 +326,7 @@ BarWidget {
           visible: text !== ""
           text: root.tab === "uninstall"
               ? (root.waitingFor !== "" ? strings.t("status.terminal") : uninstaller.busy ? strings.t("status.working") : "")
+            : root.tab !== "clean" ? root.notice
             : scanProc.running ? strings.t("status.scanning")
             : applyProc.running ? strings.t("status.cleaning")
             : root.waitingFor !== "" ? strings.t("status.terminal")
@@ -483,6 +501,32 @@ BarWidget {
         onFailed: function(message) { root.error = message }
         onTerminalWanted: function(planId) { root.runInTerminal("uninstall", planId) }
         onFinished: function(text) { root.acceptResult(text) }
+      }
+
+      Memory {
+        id: memoryView
+        visible: root.tab === "memory"
+        anchors.fill: list
+        cli: root.cli
+        strings: strings
+        fg: root.fg
+        dim: root.dim
+        human: root.human
+        onFailed: function(message) { root.error = message }
+        onNoticed: function(message) { root.error = ""; root.notice = message }
+      }
+
+      Maintain {
+        id: maintainView
+        visible: root.tab === "maintain"
+        anchors.fill: list
+        cli: root.cli
+        strings: strings
+        fg: root.fg
+        dim: root.dim
+        onFailed: function(message) { root.error = message }
+        onNoticed: function(message) { root.error = ""; root.notice = message }
+        onTerminalWanted: function(task) { root.runJob(task) }
       }
 
       Column {

@@ -2,9 +2,8 @@
 
 Clean caches, old versions and leftovers on Omarchy 4.6+, carefully.
 
-**Status: 0.2, early.** Cleanup, Trash, uninstaller and the bar panel, with little real-world use so
-far. Memory and maintenance (0.3) and the disk explorer (1.0) are not built yet; see
-[DESIGN.md](DESIGN.md).
+**Status: 0.3, early.** Cleanup, Trash, uninstaller, memory, maintenance and the bar panel, with little
+real-world use so far. The disk explorer (1.0) is not built yet; see [DESIGN.md](DESIGN.md).
 
 ## How it behaves
 
@@ -32,6 +31,18 @@ terminal apps, and Flatpak (experimental).
 - A web app or terminal app is its launcher and icon: they move to the Trash and can be restored.
 - Command line tools without a launcher are not listed.
 
+## Memory and care
+
+- **Memory** shows RAM per app (PSS), grouped as systemd starts them, and lists stuck processes.
+  *Close* asks the app's windows to close; *Force close* kills it and unsaved work is lost. Session
+  services, Omarchy's helpers and the app running the command are not offered.
+- **Care** runs a fixed list of jobs: font cache, launcher database, DNS, TRIM, file search database
+  and a list of snapshots. Those needing sudo run in a terminal. It also shows orphan packages and
+  whether weekly TRIM is on.
+- **Weekly scan** is off until you turn it on. It adds a systemd user timer and a `post-update` hook,
+  notifies when 1 GiB or more can be cleaned or disk space is low, and never cleans. Turn it off
+  before removing the plugin, or those files stay (they do nothing without it).
+
 ## Install
 
 ```bash
@@ -51,6 +62,11 @@ bin/dustpan apply PLAN --item large-files=/path/to/file
 bin/dustpan apps                  # apps that can be uninstalled
 bin/dustpan uninstall-plan ID     # what it would do; changes nothing
 bin/dustpan uninstall PLAN --leftover PATH
+bin/dustpan memory                # RAM per app
+bin/dustpan quit ID [--force]
+bin/dustpan maintain [JOB]
+bin/dustpan health
+bin/dustpan schedule on|off|status
 bin/dustpan history
 bin/dustpan undo ID               # restore what a cleanup moved to the Trash
 bin/dustpan exclude add '~/Projects/keep-this'

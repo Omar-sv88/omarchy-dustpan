@@ -2,12 +2,14 @@
 
 import argparse
 import json
+import os
 import sys
 
-from . import fsafe, plan as plans, uninstall
+from . import fsafe, maintain, memory, plan as plans, schedule, uninstall
 from .context import write_json, Context
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
+CLI = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "dustpan")
 
 
 def human(size):
@@ -96,6 +98,18 @@ def parser():
         command.add_argument("--leftover", action="append", default=[], metavar="PATH")
         if name == "uninstall":
             command.add_argument("--yes", action="store_true", help="do not ask (web apps and TUIs only)")
+    add("memory", "RAM used by each app")
+    command = add("quit", "close an app listed by memory")
+    command.add_argument("app")
+    command.add_argument("--force", action="store_true", help="kill it; unsaved work is lost")
+    command.add_argument("--yes", action="store_true")
+    command = add("maintain", "run a maintenance job; without one, list them")
+    command.add_argument("task", nargs="?")
+    command.add_argument("--yes", action="store_true")
+    add("health", "orphans, stuck processes and the weekly scan")
+    add("schedule", "weekly scan and notice after updates; never cleans").add_argument(
+        "action", choices=["on", "off", "status"])
+    add("notify", "scan and send a notification if there is much to clean")
     add("status", "last scan")
     add("history", "past cleanups")
     add("undo", "restore what a cleanup moved to the Trash").add_argument("id")
@@ -194,6 +208,41 @@ def run_uninstall(ctx, args):
     return 4 if any(t["failed"] for t in record["targets"]) else 0
 
 
+def confirm(args, question):
+    if args.yes:
+        return True
+    if not sys.stdin.isatty():
+        raise plans.Error("no terminal to confirm in: pass --yes")
+    if input(f"\n  {question} [y/N] ").strip().lower() in ("y", "yes"):
+        return True
+    print("  Cancelled. Nothing was touched.")
+    return False
+
+
+def run_maintain(ctx, args):
+    tasks = maintain.tasks(ctx)
+    if not args.task:
+        listed = [{"id": k, "label": v[0], "sudo": v[1]} for k, v in tasks.items()]
+        if args.json:
+            print(json.dumps(listed))
+        for task in [] if args.json else listed:
+            print(f"  {task['id']:<10} {task['label']}{' (sudo)' if task['sudo'] else ''}")
+        return 0
+    if args.task not in tasks:
+        raise plans.Error(f"no such job: {args.task}")
+    label, sudo, _ = tasks[args.task]
+    if sudo and not sys.stdin.isatty():
+        raise plans.Error("this needs sudo, run it from a terminal")
+    if not confirm(args, f"{label}?"):
+        return 3
+    ok = maintain.run(ctx, args.task)
+    if args.json:
+        print(json.dumps({"ok": ok, "task": args.task, **({} if ok else {"error": "the job failed"})}))
+    else:
+        print("  Done." if ok else "  It failed.")
+    return 0 if ok else 4
+
+
 def main(argv=None, ctx=None):
     args = parser().parse_args(argv)
     try:
@@ -241,6 +290,42 @@ def main(argv=None, ctx=None):
             print(json.dumps({"ok": True, "plan": args.plan}))
         elif args.command == "uninstall":
             return run_uninstall(ctx, args)
+        elif args.command == "memory":
+            found = dict(memory.total(ctx), apps=memory.apps(ctx))
+            if args.json:
+                print(json.dumps(found))
+            else:
+                print(f"  {human(found['availableBytes'])} free of {human(found['totalBytes'])}")
+                for app in found["apps"]:
+                    print(f"  {human(app['bytes']):>10}  {clean_text(app['name'])}  [{clean_text(app['id'])}]")
+        elif args.command == "quit":
+            if args.force and not confirm(args, "Force close? Unsaved work is lost."):
+                return 3
+            done = memory.quit_app(ctx, args.app, args.force)
+            print(json.dumps(dict(done, ok=True)) if args.json else f"  Asked {clean_text(done['app'])} to close.")
+        elif args.command == "maintain":
+            return run_maintain(ctx, args)
+        elif args.command == "health":
+            found = dict(maintain.health(ctx), stuck=memory.stuck(ctx), schedule=schedule.enabled(ctx))
+            if args.json:
+                print(json.dumps(found))
+            else:
+                print(f"  Orphan packages: {clean_text(', '.join(found['orphans'])) or 'none'}")
+                print(f"  Weekly TRIM: {'on' if found['trimTimer'] else 'off'}")
+                print(f"  Weekly scan: {'on' if found['schedule'] else 'off'}")
+                for p in found["stuck"]:
+                    print(f"  stuck: {p['pid']} {clean_text(p['name'])}: {p['why']}")
+        elif args.command == "schedule":
+            if args.action == "on":
+                schedule.enable(ctx, CLI)
+            elif args.action == "off":
+                schedule.disable(ctx)
+            on = schedule.enabled(ctx)
+            print(json.dumps({"ok": True, "schedule": on}) if args.json else f"  Weekly scan: {'on' if on else 'off'}")
+        elif args.command == "notify":
+            sent = schedule.notify(ctx)
+            if args.json:
+                print(json.dumps({"ok": True, "notified": sent}))
         elif args.command == "status":
             try:
                 with open(f"{ctx.state_dir}/last-scan.json", errors="surrogateescape") as handle:

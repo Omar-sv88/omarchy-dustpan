@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.omar-sv88.dustpan",
   "name": "Dustpan",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "author": "omar-sv88",
   "license": "MIT",
   "description": "Clean caches and old versions and uninstall apps on Omarchy, carefully: review first, personal files go to the Trash.",

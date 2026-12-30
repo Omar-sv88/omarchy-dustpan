@@ -121,6 +121,12 @@ tests/                 fake HOME, no root
 - Nothing preselected. Only cache and state; data and profiles are not offered.
 - `pacman -Rns` without `--noconfirm`. `-n` removes `/etc` configuration without a copy: say so.
 
+### Memory, maintenance and scheduling (0.3)
+- An app is a user `app-*.scope`. Closing goes through the window manager so the app can ask to save;
+  without windows it gets `SIGTERM`. Forcing signals through a pidfd after rechecking the scope.
+- Maintenance is a fixed table of commands; nothing from outside reaches them.
+- The weekly scan is opt-in, only notifies, and never overwrites or removes a file it did not write.
+
 ### Disk explorer (1.0)
 - Read-only first; moving to the Trash later. Sizes are approximate under compression.
 
