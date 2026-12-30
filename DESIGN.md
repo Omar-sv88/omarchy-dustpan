@@ -130,6 +130,7 @@ tests/                 fake HOME, no root
 
 ### Disk explorer (1.0)
 - Read-only first; moving to the Trash later. Sizes are approximate under compression.
+- One walk, never across links or volumes; large folder totals are kept for ten minutes.
 
 ### Snapshots
 On a default Omarchy install `/home`, `/var/log` and the pacman cache are separate subvolumes and only

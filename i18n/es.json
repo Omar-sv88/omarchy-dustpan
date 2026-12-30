@@ -184,5 +184,18 @@
  "setting.stale_days": "Días para considerar viejo un fichero o compilación",
  "setting.large_mb": "Tamaño de un fichero grande (MiB)",
  "more.projects": "Carpetas con tus proyectos",
- "error.more": "No ha funcionado."
+ "error.more": "No ha funcionado.",
+ "tab.disk": "Disco",
+ "disk.measuring": "Midiendo…",
+ "disk.summary": "%1 aquí · %2 libres de %3",
+ "disk.atLeast": "al menos %1",
+ "disk.up": "Subir",
+ "disk.home": "Inicio",
+ "disk.root": "Sistema",
+ "disk.open": "Abrir",
+ "disk.refresh": "Medir de nuevo",
+ "disk.volume": "otro volumen",
+ "disk.more": "%1 más, %2",
+ "disk.note": "Con compresión los tamaños son aproximados. Desde aquí no se borra nada. Un fichero compartido por varias carpetas se cuenta una vez.",
+ "error.disk": "No se ha podido medir esa carpeta."
 }

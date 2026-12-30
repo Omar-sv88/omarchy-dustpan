@@ -184,5 +184,18 @@
  "setting.stale_days": "Days before a file or build is old",
  "setting.large_mb": "Size of a large file (MiB)",
  "more.projects": "Folders with your projects",
- "error.more": "That did not work."
+ "error.more": "That did not work.",
+ "tab.disk": "Disk",
+ "disk.measuring": "Measuring…",
+ "disk.summary": "%1 here · %2 free of %3",
+ "disk.atLeast": "at least %1",
+ "disk.up": "Up",
+ "disk.home": "Home",
+ "disk.root": "System",
+ "disk.open": "Open",
+ "disk.refresh": "Measure again",
+ "disk.volume": "another volume",
+ "disk.more": "%1 more, %2",
+ "disk.note": "Sizes are approximate with compression. Nothing is removed from here. A file shared by several folders is counted once.",
+ "error.disk": "That folder could not be measured."
 }

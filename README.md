@@ -2,8 +2,8 @@
 
 Clean caches, old versions and leftovers on Omarchy 4.6+, carefully.
 
-**Status: 0.4, early.** Cleanup, Trash, uninstaller, memory, maintenance and the bar panel, with little
-real-world use so far. The disk explorer (1.0) is not built yet; see [DESIGN.md](DESIGN.md).
+**Status: 1.0.** Cleanup, Trash, uninstaller, memory, maintenance, disk explorer and the bar panel.
+It has had little real-world use so far.
 
 ## How it behaves
 
@@ -52,6 +52,14 @@ terminal apps, and Flatpak (experimental).
 - **Settings** also has the history with undo, how long things are kept and which folders hold your
   projects.
 
+## Disk explorer
+
+The **Disk** tab shows what takes up space, one folder at a time, biggest first. It only looks:
+nothing is removed or opened from it, except opening a folder in the file manager. Links are not
+followed, other volumes are measured only when you go into them, and `≥` marks a folder with parts
+that cannot be read. Sizes are approximate with compression or snapshots, and a file shared by several
+folders is counted once.
+
 ## Install
 
 ```bash
@@ -77,6 +85,7 @@ bin/dustpan maintain [JOB]
 bin/dustpan health
 bin/dustpan schedule on|off|status
 bin/dustpan settings [KEY VALUE]
+bin/dustpan explore [PATH]
 bin/dustpan history
 bin/dustpan undo ID               # restore what a cleanup moved to the Trash
 bin/dustpan exclude add '~/Projects/keep-this'

@@ -26,7 +26,7 @@ BarWidget {
   property real scannedAt: 0
   property string tab: "clean"
   property string notice: ""
-  readonly property Item page: tab === "uninstall" ? uninstaller : tab === "memory" ? memoryView : tab === "more" ? moreView : maintainView
+  readonly property Item page: tab === "uninstall" ? uninstaller : tab === "memory" ? memoryView : tab === "more" ? moreView : tab === "disk" ? diskView : maintainView
 
   readonly property string cli: decodeURIComponent(
     Qt.resolvedUrl("bin/dustpan").toString().replace(/^file:\/\//, ""))
@@ -107,6 +107,7 @@ BarWidget {
     else if (name === "memory") memoryView.load()
     else if (name === "maintain") maintainView.load()
     else if (name === "more") moreView.load()
+    else if (name === "disk") diskView.load()
     else if (!busy && waitingFor === "" && Date.now() - scannedAt > 60000) scan()
   }
 
@@ -301,7 +302,7 @@ BarWidget {
     function toggle(): void { root.toggle() }
     function scan(): void { root.scan() }
     function show(tab: string): void {
-      if (["clean", "uninstall", "memory", "maintain", "more"].indexOf(tab) < 0) return
+      if (["clean", "uninstall", "memory", "disk", "maintain", "more"].indexOf(tab) < 0) return
       root.open()
       root.showTab(tab)
     }
@@ -338,7 +339,7 @@ BarWidget {
     bar: root.bar
     owner: root
     open: root.popupOpen
-    contentWidth: popup.fittedContentWidth(Style.space(460))
+    contentWidth: popup.fittedContentWidth(Style.space(540))
     contentHeight: popup.fittedContentHeight(header.implicitHeight + Style.space(24)
       + (root.tab === "clean" ? list.contentHeight + footer.implicitHeight : root.page.implicitHeight))
 
@@ -354,7 +355,7 @@ BarWidget {
         Row {
           spacing: Style.space(8)
           Repeater {
-            model: ["clean", "uninstall", "memory", "maintain", "more"]
+            model: ["clean", "uninstall", "memory", "disk", "maintain", "more"]
             Button {
               required property string modelData
               text: strings.t("tab." + modelData)
@@ -596,6 +597,19 @@ BarWidget {
         onFailed: function(message) { root.error = message }
         onNoticed: function(message) { root.error = ""; root.notice = message }
         onTerminalWanted: function(task) { root.runJob(task) }
+      }
+
+      Disk {
+        id: diskView
+        visible: root.tab === "disk"
+        anchors.fill: list
+        cli: root.cli
+        strings: strings
+        fg: root.fg
+        dim: root.dim
+        human: root.human
+        onFailed: function(message) { root.error = message }
+        onNoticed: function(message) { root.error = ""; root.notice = message }
       }
 
       More {

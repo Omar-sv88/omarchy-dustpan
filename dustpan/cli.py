@@ -5,10 +5,10 @@ import json
 import os
 import sys
 
-from . import fsafe, maintain, memory, plan as plans, schedule, uninstall
+from . import explore, fsafe, maintain, memory, plan as plans, schedule, uninstall
 from .context import LIMITS, write_json, Context
 
-VERSION = "0.4.0"
+VERSION = "1.0.0"
 CLI = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "dustpan")
 
 
@@ -110,6 +110,9 @@ def parser():
     add("schedule", "weekly scan and notice after updates; never cleans").add_argument(
         "action", choices=["on", "off", "status"])
     add("notify", "scan and send a notification if there is much to clean")
+    command = add("explore", "what takes up space in a folder; removes nothing")
+    command.add_argument("path", nargs="?")
+    command.add_argument("--refresh", action="store_true", help="measure again")
     add("status", "last scan")
     add("history", "past cleanups")
     add("undo", "restore what a cleanup moved to the Trash").add_argument("id")
@@ -347,6 +350,16 @@ def main(argv=None, ctx=None):
                 for number in found["numbers"]:
                     print(f"  {number['key']:<14} {number['value']}")
                 print(f"  {'project_dirs':<14} {clean_text(','.join(found['projectDirs']))}")
+        elif args.command == "explore":
+            found = explore.explore(ctx, args.path, args.refresh)
+            if args.json:
+                print(json.dumps(found))
+            else:
+                print(f"  {clean_text(found['path'])}  {human(found['bytes'])}{' or more' if found['partial'] else ''}")
+                for entry in found["entries"][:25]:
+                    size = "-" if entry["bytes"] < 0 else human(entry["bytes"])
+                    tail = "/" if entry["kind"] == "dir" else " (another volume)" if entry["kind"] == "volume" else ""
+                    print(f"  {size:>10}  {clean_text(entry['name'])}{tail}")
         elif args.command == "status":
             try:
                 with open(f"{ctx.state_dir}/last-scan.json", errors="surrogateescape") as handle:
