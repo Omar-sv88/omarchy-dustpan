@@ -51,7 +51,7 @@ Item {
   }
 
   Column {
-    id: top
+    id: tools
     width: parent.width
     spacing: Style.space(4)
 
@@ -107,7 +107,7 @@ Item {
 
   ListView {
     id: list
-    anchors.top: top.bottom
+    anchors.top: tools.bottom
     anchors.topMargin: Style.space(8)
     anchors.bottom: parent.bottom
     width: parent.width

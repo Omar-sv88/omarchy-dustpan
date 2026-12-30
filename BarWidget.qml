@@ -266,8 +266,9 @@ BarWidget {
     undoProc.running = true
   }
 
-  implicitWidth: button.implicitWidth
-  implicitHeight: button.implicitHeight
+  // On a left or right bar the widget is as wide as the bar and one icon tall.
+  implicitWidth: root.vertical ? root.barSize : button.implicitWidth
+  implicitHeight: root.vertical ? button.implicitHeight : root.barSize
 
   // The low space warning needs the figures before the panel is ever opened.
   Component.onCompleted: refresh()
