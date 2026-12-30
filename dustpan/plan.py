@@ -82,6 +82,29 @@ def scan(ctx, only=(), skip=(), save=True, progress=lambda target: None):
     return plan
 
 
+def last_scan(ctx):
+    """The stored scan, without what has been excluded since. None if there is none."""
+    try:
+        with open(f"{ctx.state_dir}/last-scan.json", encoding="utf-8", errors="surrogateescape") as handle:
+            found = json.load(handle)
+    except FileNotFoundError:
+        return None
+    guard = fsafe.Guard(ctx)
+    excluded = set(ctx.config["exclude"] or [])
+    targets = []
+    for entry in found["targets"]:
+        if entry["id"] in excluded:
+            continue
+        items = [i for i in entry["items"] if not (i["path"] and guard.is_excluded(i["path"]))]
+        if len(items) != len(entry["items"]):
+            if not items and not entry["busy"]:
+                continue
+            entry = dict(entry, items=items, bytes=sum(max(i["bytes"], 0) for i in items))
+        targets.append(entry)
+    return dict(found, targets=targets, totalBytes=sum(e["bytes"] for e in targets),
+                selectedBytes=sum(e["bytes"] for e in targets if e["selected"]))
+
+
 def load(ctx, plan_id):
     try:
         with open(plan_path(ctx, plan_id), encoding="utf-8", errors="surrogateescape") as handle:
@@ -174,6 +197,11 @@ def record_history(ctx, plan_id, freed, outcome, trashed):
     with open(f"{ctx.state_dir}/history.jsonl", "a", encoding="utf-8", errors="surrogateescape") as out:
         out.write(json.dumps(record) + "\n")
     write_json(f"{ctx.state_dir}/last-result.json", record)
+    # What it listed is no longer there.
+    try:
+        os.unlink(f"{ctx.state_dir}/last-scan.json")
+    except FileNotFoundError:
+        pass
     return record
 
 

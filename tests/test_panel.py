@@ -42,6 +42,30 @@ class Panel(Fake):
             plans.remember(ctx, "x", ["shown"])
         self.assertEqual(self.ctx().config["selection"], ["hidden", "shown"])
 
+    def scan_file(self):
+        ctx = self.ctx()
+        os.makedirs(ctx.state_dir, exist_ok=True)
+        item = lambda path, size: {"path": path, "bytes": size, "key": path or "cmd"}
+        entry = lambda i, items: {"id": i, "items": items, "busy": [], "selected": True,
+                                  "bytes": sum(x["bytes"] for x in items)}
+        plans.write_json(f"{ctx.state_dir}/last-scan.json", {"targets": [
+            entry("caches", [item(f"{self.home}/.cache/a", 5), item(f"{self.home}/.cache/b", 7)]),
+            entry("images", [item(None, 11)])]})
+
+    def test_the_stored_scan_leaves_out_what_was_excluded_since(self):
+        self.scan_file()
+        ctx = self.ctx()
+        ctx.config["exclude"] = [f"{self.home}/.cache/a", "images"]
+        ctx.save_config()
+        found = plans.last_scan(self.ctx())
+        self.assertEqual([(e["id"], e["bytes"]) for e in found["targets"]], [("caches", 7)])
+        self.assertEqual(found["selectedBytes"], 7)
+
+    def test_the_stored_scan_is_dropped_after_cleaning(self):
+        self.scan_file()
+        plans.record_history(self.ctx(), "a" * 16, 0, [], [])
+        self.assertIsNone(plans.last_scan(self.ctx()))
+
     def test_settings_are_bounded(self):
         for key, value in (("pacman_keep", "0"), ("stale_days", "-1"), ("large_mb", "9" * 9),
                            ("project_dirs", "../etc"), ("project_dirs", ".ssh"), ("exclude", "x")):

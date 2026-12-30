@@ -42,6 +42,11 @@ tests/                 fake HOME, no root
   is used once.
 - A cleanup that runs in a terminal reports back to the panel through an atomically written file.
 
+### Panel
+A home screen with one primary button, and one screen per task with a way back. Opening it reads the
+stored scan and never starts one; a result older than the plan's life asks to check again. Secondary
+actions (excluding, forcing an app closed) show only once a row is opened.
+
 ## 4. Safety
 
 | Tier | Examples | What happens | Preselected |

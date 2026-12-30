@@ -361,13 +361,12 @@ def main(argv=None, ctx=None):
                     tail = "/" if entry["kind"] == "dir" else " (another volume)" if entry["kind"] == "volume" else ""
                     print(f"  {size:>10}  {clean_text(entry['name'])}{tail}")
         elif args.command == "status":
-            try:
-                with open(f"{ctx.state_dir}/last-scan.json", errors="surrogateescape") as handle:
-                    found = json.load(handle)
-            except FileNotFoundError:
-                found = None
+            found = plans.last_scan(ctx)
             if args.json:
-                print(json.dumps(found))
+                space = os.statvfs(ctx.home)
+                print(json.dumps({"scan": found, "freeBytes": space.f_bavail * space.f_frsize,
+                                  "totalBytes": space.f_blocks * space.f_frsize,
+                                  "floorBytes": plans.UPDATE_FLOOR, "memory": memory.total(ctx)}))
             elif found:
                 show_plan(found)
             else:

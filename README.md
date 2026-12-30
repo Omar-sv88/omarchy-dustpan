@@ -1,27 +1,76 @@
-# Dustpan
+<p align="center">
+  <img src="assets/banner.png" alt="Dustpan: clean up Omarchy, carefully" width="760">
+</p>
 
-Clean caches, old versions and leftovers on Omarchy 4.6+, carefully.
+<p align="center">
+  <a href="https://github.com/Omar-sv88/omarchy-dustpan/actions/workflows/test.yml"><img
+    src="https://github.com/Omar-sv88/omarchy-dustpan/actions/workflows/test.yml/badge.svg" alt="Tests"></a>
+</p>
 
-**Status: 1.0.** Cleanup, Trash, uninstaller, memory, maintenance, disk explorer and the bar panel.
-It has had little real-world use so far.
+A bar plugin for [Omarchy](https://omarchy.org) 4.6+ that frees disk space, uninstalls apps and shows
+what is using your machine. It reviews before it removes, and it never does anything you did not ask.
 
-## How it behaves
+<p align="center">
+  <img src="assets/screenshot-home.png" alt="Home screen: free space, what is ready to clean and the sections" width="380" valign="top">
+  <img src="assets/screenshot-pick.png" alt="See and choose: categories grouped by what happens to them" width="380" valign="top">
+</p>
 
-- A scan removes nothing. It saves a plan that expires after an hour and can be used once.
-- Cleaning scans again and only touches what both scans found.
-- Personal files (installers, large files, broken launchers) go to the Trash and can be restored.
-  Caches are deleted. System items and containers cannot be undone.
-- Apps that are running, and anything a process has open, are left out.
-- Symlinks are not followed and mounts are not crossed. `.ssh`, `.gnupg`, keyrings, synced folders
-  and your exclusions are never touched.
-- Nothing of Dustpan runs as root: `sudo` only receives system binaries, in a terminal.
-  The code that builds that command lives in your plugin folder, which your user can write to.
-- No network, no telemetry.
+## What it does
 
-## Uninstalling apps
+| | |
+|---|---|
+| **Clean** | App, browser and developer caches, old tool versions, stale project builds, installers, containers, pacman and journal |
+| **Uninstall** | pacman and AUR packages, web apps and terminal apps, with their leftover cache and state |
+| **Disk** | What takes up space, folder by folder |
+| **Memory** | RAM per app, close or force close, stuck processes |
+| **Maintenance** | Font and launcher caches, DNS, TRIM, file search database, snapshots |
+| **Weekly scan** | Optional: looks and notifies, never cleans |
 
-The **Uninstall** tab lists apps with a launcher: pacman and AUR packages, Omarchy web apps and
-terminal apps, and Flatpak (experimental).
+## Install
+
+```bash
+omarchy plugin add https://github.com/Omar-sv88/omarchy-dustpan.git --enable
+```
+
+To remove it, turn the weekly scan off first if you turned it on, then:
+
+```bash
+omarchy plugin remove io.github.omar-sv88.dustpan
+```
+
+## Safe by design
+
+- **Nothing runs on its own.** Opening the panel shows the last result and its age. A check removes
+  nothing; it saves a plan that expires after an hour and can be used once.
+- **Checked twice.** Cleaning looks again and only touches what both looks found.
+- **Undo where it matters.** Personal files (installers, large files, broken launchers, leftovers) go
+  to the Trash. Caches are deleted. System items and containers cannot be undone, and are labelled so.
+- **Hands off.** Running apps and open files are left out. Symlinks are not followed and mounts are not
+  crossed. `.ssh`, `.gnupg`, keyrings, synced folders and your exclusions are never touched.
+- **No root of its own.** `sudo` only receives system binaries, in a terminal. The code that builds
+  that command lives in your plugin folder, which your user can write to.
+- **Private.** No network, no telemetry.
+
+## The panel
+
+The home screen has the free space, what is ready to clean, one button and the way into each section.
+The button says *Check* when there is no result or it is over an hour old. **Esc** or the arrow goes
+back.
+
+### Clean
+
+*See and choose* groups categories by what happens to them: it comes back on its own, review it first,
+or it cannot be undone. Confirming always lists what is about to happen.
+
+- The crossed eye next to an item or category means *never touch this*.
+- *Remember this selection* ticks the same categories next time. Only fully ticked ones are saved.
+
+**Settings** (the gear) has the exclusions, the history with undo, how long things are kept, which
+folders hold your projects and the weekly scan.
+
+### Uninstall
+
+A search box, filters by type and a list grouped by type. Flatpak is experimental.
 
 - Packages are removed by `pacman -Rns` in a terminal, where pacman asks for itself. Dustpan refuses
   if another package needs it, or if a core part of the desktop would go too. Removing a package
@@ -31,42 +80,19 @@ terminal apps, and Flatpak (experimental).
 - A web app or terminal app is its launcher and icon: they move to the Trash and can be restored.
 - Command line tools without a launcher are not listed.
 
-## Memory and care
+### Disk
 
-- **Memory** shows RAM per app (PSS), grouped as systemd starts them, and lists stuck processes.
-  *Close* asks the app's windows to close; *Force close* kills it and unsaved work is lost. Session
-  services, Omarchy's helpers and the app running the command are not offered.
-- **Care** runs a fixed list of jobs: font cache, launcher database, DNS, TRIM, file search database
-  and a list of snapshots. Those needing sudo run in a terminal. It also shows orphan packages and
-  whether weekly TRIM is on.
-- **Weekly scan** is off until you turn it on. It adds a systemd user timer and a `post-update` hook,
-  notifies when 1 GiB or more can be cleaned or disk space is low, and never cleans. Turn it off
-  before removing the plugin, or those files stay (they do nothing without it).
+Biggest first, one folder at a time. It only looks, apart from opening a folder in the file manager.
+Other volumes are measured when you go into them, `≥` marks a folder with parts that cannot be read,
+and a file shared by several folders is counted once.
 
-## In the panel
+### Memory and maintenance
 
-- Confirming a cleanup first lists what each category will delete or move to the Trash.
-- The crossed eye next to an item or category means *never touch this*; **Settings** lists and removes
-  those exclusions.
-- *Remember this selection* ticks the same categories next time. Only fully ticked ones are saved.
-- **Settings** also has the history with undo, how long things are kept and which folders hold your
-  projects.
-
-## Disk explorer
-
-The **Disk** tab shows what takes up space, one folder at a time, biggest first. It only looks:
-nothing is removed or opened from it, except opening a folder in the file manager. Links are not
-followed, other volumes are measured only when you go into them, and `≥` marks a folder with parts
-that cannot be read. Sizes are approximate with compression or snapshots, and a file shared by several
-folders is counted once.
-
-## Install
-
-```bash
-omarchy plugin add https://github.com/Omar-sv88/omarchy-dustpan.git --enable
-```
-
-To remove it: `omarchy plugin remove io.github.omar-sv88.dustpan`.
+- RAM is PSS, grouped as systemd starts each app. *Close* asks its windows to close; *Force close*
+  kills it and unsaved work is lost. Session services and Omarchy's helpers are not offered.
+- Maintenance is a fixed list of jobs. Those needing sudo run in a terminal.
+- The weekly scan adds a systemd user timer and a `post-update` hook. It notifies when 1 GiB or more
+  can be cleaned or disk space is low.
 
 ## Command line
 
@@ -96,6 +122,7 @@ Settings live in `~/.config/dustpan/config.json`: `exclude`, `pacman_keep`, `jou
 
 ## Limits
 
+- It is new and has had little real-world use.
 - Sizes are approximate on Btrfs (compression, shared extents, snapshots).
 - Item notes produced by the engine are in English in every language.
 - Flatpak support has not been run against a real Flatpak install.
@@ -106,4 +133,18 @@ Settings live in `~/.config/dustpan/config.json`: `exclude`, `pacman_keep`, `jou
 python -B -m unittest discover -s tests
 ```
 
-MIT. Rules ported from omasweep and Omarchy Cleaner: see [NOTICE](NOTICE).
+The design and its reasons are in [DESIGN.md](DESIGN.md).
+
+## Thanks
+
+Dustpan stands on two projects that got there first. Both are worth a look.
+
+- [**omasweep**](https://github.com/e2goon/omasweep) by e2goon: many of the cleanup rules, and the
+  care about how to delete: through file descriptors, watching for mounts and running apps, and using
+  each tool's own cleanup command.
+- [**Omarchy Cleaner**](https://github.com/momostifler96/omarchy-cleaner) by momoledev: the idea of a
+  panel fed by a command line with JSON, and features such as memory, maintenance and large files.
+
+## License
+
+MIT. What is ported from those two projects keeps its copyright notice: see [NOTICE](NOTICE).
