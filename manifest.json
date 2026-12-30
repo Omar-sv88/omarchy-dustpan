@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.omar-sv88.dustpan",
+  "name": "Dustpan",
+  "version": "0.1.0",
+  "author": "omar-sv88",
+  "license": "MIT",
+  "description": "Clean caches, old versions and leftovers on Omarchy, carefully: review first, personal files go to the Trash.",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "BarWidget.qml" },
+  "barWidget": {
+    "displayName": "Dustpan",
+    "description": "Review and clean what takes up disk space",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

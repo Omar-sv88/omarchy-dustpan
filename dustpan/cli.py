@@ -1,0 +1,230 @@
+"""The only front end to the engine: the panel calls it with --json."""
+
+import argparse
+import json
+import sys
+
+from . import fsafe, plan as plans
+from .context import Context
+
+VERSION = "0.1.0"
+
+
+def human(size):
+    if size < 0:
+        return "?"
+    for unit in ("B", "KiB", "MiB", "GiB"):
+        if size < 1024:
+            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
+        size /= 1024
+    return f"{size:.1f} TiB"
+
+
+def clean_text(text):
+    """File names are untrusted: no control characters reach the terminal."""
+    return "".join(c if c.isprintable() else "?" for c in str(text))
+
+
+def show_plan(found, items=False):
+    for entry in found["targets"]:
+        mark = "x" if entry["selected"] else " "
+        size = "?" if entry["unknownSize"] and not entry["bytes"] else human(entry["bytes"])
+        flags = " ".join(filter(None, [entry["tier"], "sudo" if entry["sudo"] else ""]))
+        print(f"  [{mark}] {entry['id']:<20} {size:>10}  {clean_text(entry['label'])} ({flags})")
+        if entry["busy"]:
+            print(f"        left out while in use: {clean_text(', '.join(entry['busy']))}")
+        if items:
+            for item in entry["items"]:
+                print(f"        {human(item['bytes']):>10}  {clean_text(item['label'])}")
+    print(f"\n  Found {human(found['totalBytes'])} · preselected {human(found['selectedBytes'])}")
+    if found["freeBytes"] < found["updateFloorBytes"]:
+        print("  Less than 10 GiB free: omarchy update will refuse to run.")
+    for error in found["errors"]:
+        print(f"  Not scanned: {clean_text(error)}")
+
+
+def show_result(record):
+    for entry in record["targets"]:
+        verb = "moved to Trash" if entry["trashed"] else "removed"
+        print(f"  {entry['id']:<20} {verb}: {human(entry['bytes'])}")
+        for line in entry["skipped"][:5]:
+            print(f"      skipped: {clean_text(line)}")
+        for line in entry["failed"][:5]:
+            print(f"      failed: {clean_text(line)}")
+    print(f"\n  Removed about {human(record['estimatedBytes'])}; free space changed by "
+          f"{'-' if record['freedBytes'] < 0 else '+'}{human(abs(record['freedBytes']))}.")
+    if record["trashedBytes"]:
+        print(f"  {human(record['trashedBytes'])} in the Trash still takes space. "
+              f"Undo with: dustpan undo {record['id']}")
+
+
+def ids(value):
+    return [v for v in value.split(",") if v]
+
+
+def parser():
+    top = argparse.ArgumentParser(prog="dustpan", description="Clean up Omarchy, carefully.")
+    top.add_argument("--version", action="version", version=VERSION)
+    sub = top.add_subparsers(dest="command", required=True)
+
+    def add(name, help):
+        command = sub.add_parser(name, help=help)
+        command.add_argument("--json", action="store_true")
+        return command
+
+    scan = add("scan", "look for things to clean; removes nothing")
+    scan.add_argument("--only", type=ids, default=[])
+    scan.add_argument("--skip", type=ids, default=[])
+    scan.add_argument("--items", action="store_true", help="list every item")
+    for name, help in (("apply", "clean what a plan lists"), ("select", "store a choice in a plan")):
+        command = add(name, help)
+        command.add_argument("plan")
+        command.add_argument("--only", type=ids, default=[])
+        command.add_argument("--item", action="append", default=[], metavar="TARGET=KEY")
+        if name == "apply":
+            command.add_argument("--yes", action="store_true", help="do not ask")
+            command.add_argument("--dry-run", action="store_true")
+    clean = add("clean", "scan, show, confirm and clean the preselected targets")
+    clean.add_argument("--only", type=ids, default=[])
+    clean.add_argument("--yes", action="store_true")
+    clean.add_argument("--dry-run", action="store_true")
+    add("status", "last scan")
+    add("history", "past cleanups")
+    add("undo", "restore what a cleanup moved to the Trash").add_argument("id")
+    exclude = add("exclude", "paths, globs or target ids to leave alone")
+    exclude.add_argument("action", choices=["list", "add", "remove"])
+    exclude.add_argument("value", nargs="?")
+    save = add("remember", "save the default selection")
+    save.add_argument("--only", type=ids, default=[])
+    save.add_argument("--reset", action="store_true")
+    return top
+
+
+def describe(found, chosen):
+    lines = []
+    for entry in found["targets"]:
+        picked = [i for i in entry["items"] if i["key"] in chosen.get(entry["id"], ())]
+        if picked:
+            size = sum(max(i["bytes"], 0) for i in picked)
+            how = "to Trash" if entry["tier"] == "personal" else "permanently"
+            lines.append(f"  {clean_text(entry['label'])}: {len(picked)} item(s), {human(size)}, {how}")
+    return "\n".join(lines)
+
+
+def run_apply(ctx, found, chosen, args):
+    if not chosen:
+        raise plans.Error("nothing selected")
+    if args.dry_run:
+        if args.json:
+            print(json.dumps({"ok": True, "dryRun": True, "chosen": {k: sorted(v) for k, v in chosen.items()}}))
+        else:
+            print(describe(found, chosen) + "\n  Dry run: nothing was touched.")
+        return 0
+    tty = sys.stdin.isatty()
+    if not args.yes:
+        if not tty:
+            raise plans.Error("no terminal to confirm in: pass --yes")
+        print(describe(found, chosen))
+        if input("\n  Clean this? [y/N] ").strip().lower() not in ("y", "yes"):
+            print("  Cancelled. Nothing was touched.")
+            return 3
+    if plans.needs_sudo(found, chosen):
+        status, _ = ctx.run(["/usr/bin/sudo", "-v"], interactive=True) if tty else \
+            ctx.run(["/usr/bin/sudo", "-n", "true"])
+        if status != 0:
+            raise plans.Error("these need sudo, run from a terminal: " + ", ".join(plans.needs_sudo(found, chosen)))
+    quiet = args.json
+    record = plans.apply(ctx, found["id"], chosen,
+                         report=lambda label: None if quiet else print(f"==> {clean_text(label)}"))
+    if args.json:
+        print(json.dumps(record))
+    else:
+        show_result(record)
+    return 4 if any(t["failed"] for t in record["targets"]) else 0
+
+
+def main(argv=None, ctx=None):
+    args = parser().parse_args(argv)
+    try:
+        ctx = ctx or Context()
+        if args.command == "scan":
+            progress = (lambda t: None) if args.json or not sys.stderr.isatty() else \
+                (lambda t: print(f"\r\033[K  {t.label}…", end="", file=sys.stderr, flush=True))
+            found = plans.scan(ctx, args.only, args.skip, progress=progress)
+            if sys.stderr.isatty() and not args.json:
+                print("\r\033[K", end="", file=sys.stderr)
+            if args.json:
+                print(json.dumps(found))
+            else:
+                show_plan(found, args.items)
+                print(f"  Plan {found['id']}: dustpan apply {found['id']}")
+        elif args.command == "select":
+            chosen = plans.select(ctx, args.plan, args.only, args.item)
+            print(json.dumps({"ok": True, "plan": args.plan, "targets": sorted(chosen)}))
+        elif args.command == "apply":
+            found = plans.load(ctx, args.plan)
+            return run_apply(ctx, found, plans.choose(found, args.only, args.item), args)
+        elif args.command == "clean":
+            found = plans.scan(ctx, args.only)
+            if not args.json:
+                show_plan(found)
+                print()
+            chosen = plans.choose(found, [e["id"] for e in found["targets"] if e["id"] in args.only
+                                          and e["items"] and not e["perItem"]] if args.only else [])
+            return run_apply(ctx, found, chosen, args)
+        elif args.command == "status":
+            try:
+                with open(f"{ctx.state_dir}/last-scan.json", errors="surrogateescape") as handle:
+                    found = json.load(handle)
+            except FileNotFoundError:
+                found = None
+            if args.json:
+                print(json.dumps(found))
+            elif found:
+                show_plan(found)
+            else:
+                print("No scan yet. Run: dustpan scan")
+        elif args.command == "history":
+            records = plans.history(ctx)
+            if args.json:
+                print(json.dumps(records))
+            for record in [] if args.json else records:
+                print(f"  {record['at']}  {record['id']}  removed {human(record['estimatedBytes'])}, "
+                      f"trashed {human(record['trashedBytes'])}")
+        elif args.command == "undo":
+            done = plans.undo(ctx, args.id)
+            if args.json:
+                print(json.dumps(done))
+            else:
+                for path in done["restored"]:
+                    print(f"  restored {clean_text(path)}")
+                for line in done["failed"]:
+                    print(f"  not restored: {clean_text(line)}")
+            return 4 if done["failed"] else 0
+        elif args.command == "exclude":
+            entries = list(ctx.config["exclude"] or [])
+            if args.action != "list":
+                if not args.value:
+                    raise plans.Error("give a path, glob or target id")
+                if args.action == "add" and args.value not in entries:
+                    entries.append(args.value)
+                elif args.action == "remove":
+                    entries = [e for e in entries if e != args.value]
+                ctx.config["exclude"] = entries
+                ctx.save_config()
+            print(json.dumps(entries) if args.json else "\n".join(entries))
+        elif args.command == "remember":
+            ctx.config["selection"] = None if args.reset else args.only
+            ctx.save_config()
+            if args.json:
+                print(json.dumps({"ok": True}))
+    except (plans.Error, fsafe.Refused, ValueError, OSError) as error:
+        if getattr(args, "json", False):
+            print(json.dumps({"ok": False, "error": str(error)}))
+        else:
+            print(f"dustpan: {clean_text(error)}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("\n  Interrupted.", file=sys.stderr)
+        return 130
+    return 0

@@ -1,0 +1,16 @@
+name: test
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    container: archlinux:base
+    steps:
+      - run: pacman -Syu --noconfirm --needed python git
+      - uses: actions/checkout@v4
+      # Run as a normal user: root would ignore the permissions some tests rely on.
+      - run: |
+          useradd -m tester
+          chown -R tester .
+          su tester -c 'python -B -m unittest discover -s tests -v'
